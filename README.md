@@ -16,21 +16,50 @@ through the official flow using direct HTTP or an optional browser fallback. It 
 It is not affiliated with, endorsed by, or supported by
 18Birdies. The name identifies the compatible export format.
 
-## Quick Start
+## Install
 
-Requires Python 3.11 or newer. Install from a checkout:
+Requires **Python 3.11 or newer**. The core package has **zero third-party runtime
+dependencies**. Optional extras add Playwright (browser retrieval) and `tzdata`
+(named IANA zones on platforms without system zone data).
+
+Install from a checkout (the supported distribution path; CI builds and validates
+wheels but does not publish them):
 
 ```sh
 git clone https://github.com/pfrederiksen/18birdies-api.git
 cd 18birdies-api
 python -m pip install .
+```
+
+Editable install with development and timezone extras:
+
+```sh
+python -m pip install -e '.[dev,timezones]'
+```
+
+Optional retrieval extra (visible Chromium fallback only):
+
+```sh
+python -m pip install '.[retrieve]'
+python -m playwright install chromium
+```
+
+After install, the `18birdies` console script is available. `python -m eighteenbirdies`
+runs the same CLI. Windows, macOS, and Linux are covered by a Python
+3.11/3.12/3.13/3.14 CI matrix.
+
+There is no Homebrew formula, Go module, release-binary workflow, or Xcode
+project for this package.
+
+## Quick Start
+
+The included export is entirely invented. No account or network access is
+required to try it:
+
+```sh
 18birdies --export examples/synthetic-export.json summary --json
 18birdies --version
 ```
-
-The included export is entirely invented. No account or network access is
-required to try it. The core has **zero third-party runtime dependencies**.
-Windows, macOS, and Linux have a Python 3.11/3.12/3.13/3.14 CI matrix.
 
 To work with your own data, obtain the JSON through the official 18Birdies
 account-data download flow and keep the original outside this repository. A
@@ -57,18 +86,7 @@ To create a local golf-only store:
 18birdies snapshot --json
 ```
 
-On Windows, use a normal quoted Windows path for your export. The default store
-is `$XDG_DATA_HOME/eighteenbirdies/export.json` when that variable is absolute,
-otherwise `~/.local/share/eighteenbirdies/export.json`. It never writes into the
-installed package. Global `--store`, `--export`, `--timezone`,
-`--redact-coordinates`, and `--redact-identity` choose the location, source,
-dates, and redaction. Those options come before the subcommand. Output is always
-JSON; `--json` is accepted for clarity and may follow the subcommand. Errors
-exit 2 without echoing private input. A missing round says `round not found`,
-invalid JSON says `export is not valid JSON`, an unreadable file says
-`cannot read the export or store`, and a failed store write says
-`store path is not writable`. The [API reference](docs/API.md) lists the other
-fixed messages.
+On Windows, use a normal quoted Windows path for your export.
 
 Round selection also comes before the subcommand and applies to `list`,
 `summary`, `trends`, `courses`, `clubs`, `coverage`, `handicap`,
@@ -91,6 +109,8 @@ number up to 10000. It drops shorter recorded distances from the average,
 median, and percentiles. The shot count stays, and partial shots are still not
 classified.
 
+### Command output shapes
+
 `trends` JSON is an object with `undated_rounds`, `months`, `last_10`, and
 `last_20`. Each month and each recent window uses the same summary as
 `summary`. Rounds with no date stay out of the month buckets.
@@ -110,6 +130,88 @@ counts, discarded putt-hole and strokes-gained shapes, and
 `rounds_without_course`. Import JSON adds `store_rewritten`, `rounds_added`,
 `rounds_changed`, and `changed_rounds`.
 
+## Configuration
+
+### Global CLI options
+
+These options come **before** the subcommand:
+
+| Option | Purpose |
+| --- | --- |
+| `--store PATH` | Local golf-only store path (default below) |
+| `--export PATH` | Read an official export without writing a store (not with `retrieve` or `import`) |
+| `--timezone ZONE` | IANA zone for round calendar dates (default `UTC`) |
+| `--since` / `--until` | Inclusive `YYYY-MM-DD` date window in that timezone |
+| `--course ID` | Namespaced or source course id |
+| `--holes N` | Match `holes_scored` (`0`–`18`) |
+| `--last N` | Keep the newest matching rounds |
+| `--minimum-yards N` | For `clubs` and `snapshot` only; positive, up to `10000` |
+| `--redact-coordinates` | Null shot coordinates in that command's JSON only |
+| `--redact-identity` | Null ids, course names, and handicap fields in that JSON only |
+| `--json` | Accepted for clarity; output is always JSON |
+| `--version` | Print `18birdies <version>` and exit |
+
+### Subcommand options
+
+| Command | Options |
+| --- | --- |
+| `retrieve` | `--output PATH` (required), `--timeout SECONDS` (30–900, default 300), `--method {direct,browser,cloud,cloud-env}` (default `direct`) |
+| `import` | `PATH`, `--acquired-at ISO8601` (timezone required), `--new-store` |
+| `list` | `--limit N` |
+| `round` | `ID` |
+
+`--store` is global, so shortened archives use:
+
+```sh
+18birdies --store /private/shorter.json import /private/shorter-export.json --new-store
+```
+
+`--new-store` fails when that store file already exists. The default import keeps
+refusing to drop rounds that are already stored.
+
+### Default store path
+
+The default store is `$XDG_DATA_HOME/eighteenbirdies/export.json` when
+`XDG_DATA_HOME` is set to an absolute path; otherwise
+`~/.local/share/eighteenbirdies/export.json`. Relative `XDG_DATA_HOME` values
+are ignored. The package never writes into the installed package tree.
+
+### Environment variables
+
+| Variable | Role |
+| --- | --- |
+| `XDG_DATA_HOME` | Absolute base for the default store directory |
+| `DEBUG`, `PWDEBUG`, `SSLKEYLOGFILE` | If nonempty, `retrieve` refuses to start; the browser child does not inherit them |
+| `EIGHTEENBIRDIES_EMAIL_ENV`, `EIGHTEENBIRDIES_PASSWORD_ENV` | Used only by explicit `retrieve --method cloud-env` (see [Cloud preparation](docs/CLOUD_PREPARATION.md)) |
+| `HTTPS_PROXY` / `https_proxy` | Required for `cloud-env` (no credential in the proxy URL) |
+| `SSL_CERT_FILE` / `SSL_CERT_DIR` | Standard TLS trust overrides for `cloud-env` and direct HTTPS |
+| `EIGHTEENBIRDIES_BROWSER_TEST` | Set to `1` only to enable the optional live Chromium download test |
+
+In default terminal `retrieve` mode, credentials are never accepted as
+command-line options or read from environment variables, files, credential
+stores, or existing browser sessions.
+
+On platforms without IANA time zone data, install
+`python -m pip install '.[timezones]'` for named zones. UTC works without this
+optional extra.
+
+## Output and exit codes
+
+CLI results are always JSON on stdout (`indent=2`, ASCII-safe, no NaN).
+`--json` may follow the subcommand for clarity. Successful commands exit `0`.
+Handled failures print a fixed message on stderr and exit `2` without echoing
+private input.
+
+Named safe messages include `round not found`, `export is not valid JSON`,
+`cannot read the export or store`, and `store path is not writable`. Other fixed
+messages cover lock timeouts, filter mistakes, retrieval failures, and reduced
+archives. The [API reference](docs/API.md) lists them. Schema failures keep one
+generic message. Paths, identifiers, and file contents are not echoed.
+
+Successful `retrieve` also prints a stderr notice that the file is the full
+account archive (not a golf-only store) and JSON with byte count, SHA256, and
+`"golf_only": false`.
+
 ## Retrieve Your Archive
 
 The default retrieval command is **browser-free** and requires no extra packages:
@@ -121,20 +223,16 @@ The default retrieval command is **browser-free** and requires no extra packages
 ```
 
 Run it in your own interactive terminal. It prompts for your email and password
-with both inputs hidden. In this default terminal mode, credentials are never
-accepted as command-line options
-or read from environment variables, files, credential stores, or existing browser
-sessions. They and the authentication token remain in process memory only. No
-cookies or credentials are saved, and no automatic authentication retry occurs.
-Python cannot guarantee erasure of process memory; files are not encrypted.
+with both inputs hidden. Credentials and the authentication token remain in
+process memory only. No cookies or credentials are saved, and no automatic
+authentication retry occurs. Python cannot guarantee erasure of process memory;
+files are not encrypted.
 
 Use an existing private local directory and a new filename. Retrieval validates
 the complete JSON account archive with the existing parser before atomically
 publishing it without replacing any file or symlink. POSIX output uses mode
 0600; Windows inherits account ACLs. The local filesystem must support hard
 links. Retrieved archives include private account categories beyond golf.
-Successful output reports byte count, SHA256, and `"golf_only": false` without
-account data or paths. A stderr line says the file is the full account archive.
 Use `import` explicitly to keep golf data only.
 
 The direct flow reproduces the email/password login and export POSTs observed
@@ -153,9 +251,6 @@ retried. Existing parser schema/depth/node/round/shot limits apply before saving
 Interrupted or invalid downloads are not published. Handled failures clean the
 temporary file; abrupt process termination can leave a private temporary file.
 Existing directory permissions are unchanged. Do not use a shared/synced folder.
-Retrieval refuses to start when `DEBUG`, `PWDEBUG`, or `SSLKEYLOGFILE` is nonempty.
-`SSLKEYLOGFILE` would let a packet capture decrypt the login. The browser
-process does not inherit those variables.
 
 An optional **explicit browser fallback** is also available:
 
@@ -193,6 +288,7 @@ reading secrets or sending requests because proxy JSON substitution is unverifie
 The separately selected `retrieve --method cloud-env` uses actual Personal Vault
 environment-variable values through the required verified proxy transport. See
 the cloud preparation guide for exact keys and scope; never put values in commands.
+Offline retrieval testing notes are in [CLOUD_TESTING.md](CLOUD_TESTING.md).
 
 ## Python SDK
 
@@ -230,13 +326,11 @@ snapshot = client.snapshot()
 
 Round dates default to UTC. Set `timezone_name="Europe/London"` in the SDK or
 global `--timezone Europe/London` in the CLI for local calendar dates; exact
-`timestamp_ms` and `date_utc` remain available. On platforms without IANA time
-zone data, install `python -m pip install '.[timezones]'` for named zones. UTC
-works without this optional extra.
+`timestamp_ms` and `date_utc` remain available.
 
 See [the API reference](docs/API.md) for fields, source IDs, resource methods,
-storage behavior, and validation limits. `python -m eighteenbirdies` runs the
-same CLI as `18birdies`.
+storage behavior, and validation limits. A small invented walkthrough lives in
+`examples/analyze.py`.
 
 ## What The Data Can Tell You
 
@@ -280,23 +374,13 @@ pretends to be download time. Identical exports keep existing metadata and bytes
 unless a new, explicit actual acquisition time is supplied. Imports that omit
 previously imported round IDs are rejected, preserving the prior store. Normal
 edits to existing rounds and shot entries are accepted. Intentional reduced
-archives should use a separate store:
+archives should use a separate store (see `--new-store` above).
 
-```sh
-18birdies --store /private/shorter.json import /private/shorter-export.json --new-store
-```
-
-`--store` is global, so it comes before `import`. `--new-store` fails when that
-store file already exists, so a shortened archive cannot replace the existing
-history. The default import keeps refusing to drop rounds that are already
-stored.
-
-`--redact-coordinates` comes before the subcommand. It replaces `latitude`,
-`longitude`, `start_point`, `end_point`, `startPoint`, and `endPoint` with null
-in that command's JSON. Scores, distances, and round totals stay. The store and
-the saved archive are unchanged. `--redact-identity` likewise nulls `id`,
-`source_id`, `course_id`, `course`, `name`, `round_handicap`,
-`round_handicap_number`, and `round_ids`
+`--redact-coordinates` replaces `latitude`, `longitude`, `start_point`,
+`end_point`, `startPoint`, and `endPoint` with null in that command's JSON.
+Scores, distances, and round totals stay. The store and the saved archive are
+unchanged. `--redact-identity` likewise nulls `id`, `source_id`, `course_id`,
+`course`, `name`, `round_handicap`, `round_handicap_number`, and `round_ids`
 in that command's JSON. Use either flag before pasting output from a terminal
 scrollback.
 
@@ -307,6 +391,8 @@ logs or reports; bug reports must use invented examples only.
 ## Development
 
 ```sh
+python -m venv .venv
+# Activate the environment using your shell's usual command.
 python -m pip install -e '.[dev,timezones]'
 python -m pytest -q --cov=eighteenbirdies --cov-report=term-missing --cov-fail-under=90
 ruff check .
@@ -316,10 +402,20 @@ python -m build
 python -m twine check dist/*
 ```
 
-Tests use synthetic data only. CI tests three operating systems and Python
-3.11 through 3.14, reports coverage, type-checks the client and retrieval
-modules, then validates the wheel/source archive and CLI. It does not publish
-packages. A weekly job reads the public export page and the same-host scripts
-it links, with no credentials, and fails if the login or archive path
-disappears. See [contributing](CONTRIBUTING.md),
-[changelog](CHANGELOG.md), and the [MIT license](LICENSE).
+CI ([Test And Build](.github/workflows/ci.yml)) runs that suite on three
+operating systems and Python 3.11 through 3.14, reports coverage, type-checks
+the client and retrieval modules, validates the wheel/source archive and CLI,
+and optionally runs a synthetic Chromium data-URL download. It does not publish
+packages. Releases and package-index uploads are manual maintainer operations.
+
+Additional workflows:
+
+- [CodeQL](.github/workflows/codeql.yml) analyzes Python on push/PR to `main` and on a weekly schedule.
+- [Export Protocol](.github/workflows/protocol.yml) weekly (and on demand) fetches the public export page and same-host scripts with no credentials, and fails if the login or archive path disappears.
+
+See [contributing](CONTRIBUTING.md), [cloud testing](CLOUD_TESTING.md), and
+[changelog](CHANGELOG.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE). Copyright (c) 2026 18birdies-api contributors.
