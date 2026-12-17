@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.0
+
 - Scoring buckets now include average putts, fairway percentage, and
   green-in-regulation percentage, each with its round count. The selection-wide
   putts average stays null when those putts come from more than one scored-hole
