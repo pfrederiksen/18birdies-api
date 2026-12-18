@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.0
+
 - Direct and `cloud-env` retrieval stop before a password POST when the public
   export page requires email verification or `sendVerificationCode` has replaced
   that password login. Unattended `cloud-env` stderr keeps the official-flow
