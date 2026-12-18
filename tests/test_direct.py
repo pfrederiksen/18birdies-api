@@ -14,7 +14,43 @@ import warnings
 
 from eighteenbirdies import client
 from eighteenbirdies import direct as d
-from eighteenbirdies.retrieval import RetrievalError
+from eighteenbirdies.retrieval import (
+    EMAIL_VERIFICATION_REASON,
+    OFFICIAL_FLOW_ERROR,
+    RetrievalError,
+)
+
+PASSWORD_LOGIN_ASSETS = (
+    '<html><script src="/_astro/SignIn.example.js"></script></html>',
+    ["https://18birdies.com/_astro/SignIn.example.js"],
+    [
+        'c.password=p;fetch("/usercentral/api/user/userLogin",c);'
+        'fetch("/usercentral/api/user/getMyData",{});'
+    ],
+)
+EMAIL_VERIFICATION_ASSETS = (
+    '<html><script src="/_astro/DownloadAccountData.example.js"></script></html>',
+    [
+        "https://18birdies.com/_astro/DownloadAccountData.example.js",
+        "https://18birdies.com/_astro/SignIn.example.js",
+    ],
+    [
+        'import"./SignIn.example.js";e(y,{emailVerification:!0,btnText:"Request My Data"});'
+        "/* invented@example.invalid PIN-000000 */",
+        'fetch("/usercentral/api/user/sendVerificationCode",{account:"invented@example.invalid"});'
+        "T?(c.verificationCode=p):c.password=p;"
+        'fetch("/usercentral/api/user/userLogin",c);',
+    ],
+)
+REPLACED_LOGIN_ASSETS = (
+    '<html><script src="/_astro/SignIn.example.js"></script></html>',
+    ["https://18birdies.com/_astro/SignIn.example.js"],
+    [
+        'fetch("/usercentral/api/user/sendVerificationCode",{account:"invented@example.invalid"});'
+        "c.verificationCode=PIN-000000;"
+        'fetch("/usercentral/api/user/userLogin",c);',
+    ],
+)
 
 SAMPLE = Path(__file__).resolve().parents[1] / "examples/synthetic-export.json"
 ACCOUNT, PASSWORD, TOKEN = "invented@example.invalid", "INVENTED-SECRET", "INVENTED-TOKEN"
@@ -30,6 +66,9 @@ class DirectTests(unittest.TestCase):
         self.guard.enter_context(
             patch.dict(os.environ, {"DEBUG": "", "PWDEBUG": "", "SSLKEYLOGFILE": ""})
         )
+        self.guard.enter_context(
+            patch.object(d, "_read_public_assets", return_value=PASSWORD_LOGIN_ASSETS)
+        )
 
     def test_default_cli_protocol_and_parse_same_file(self):
         with patch.object(d, "_credentials", return_value=(ACCOUNT, PASSWORD)):
@@ -43,6 +82,7 @@ class DirectTests(unittest.TestCase):
         self.assertEqual(
             first.args[:3], (d.LOGIN_PATH, {"account": ACCOUNT, "password": PASSWORD}, None)
         )
+        self.assertEqual(set(first.args[1]), {"account", "password"})
         self.assertEqual(first.args[4], d.AUTH_MAX_BYTES)
         self.assertEqual(second.args[:3], (d.EXPORT_PATH, {}, TOKEN))
         self.assertEqual(first.args[3], second.args[3])
@@ -233,3 +273,347 @@ class DirectTests(unittest.TestCase):
                     d._post(d.EXPORT_PATH, {}, TOKEN, 300, 100)
         connection.getresponse.return_value.close.assert_called_once()
         connection.close.assert_called_once()
+
+    def test_email_verification_stops_before_password_post(self):
+        for assets, unattended in (
+            (EMAIL_VERIFICATION_ASSETS, False),
+            (EMAIL_VERIFICATION_ASSETS, True),
+            (REPLACED_LOGIN_ASSETS, False),
+            (REPLACED_LOGIN_ASSETS, True),
+        ):
+            with self.subTest(unattended=unattended, assets=assets[2][0][:24]):
+                with patch.object(d, "_read_public_assets", return_value=assets):
+                    with patch.object(d, "_credentials") as prompt:
+                        with patch.object(d, "_post") as post:
+                            with self.assertRaises(RetrievalError) as caught:
+                                d.retrieve_direct(self.output, _unattended=unattended)
+                self.assertEqual(str(caught.exception), OFFICIAL_FLOW_ERROR)
+                if unattended:
+                    self.assertEqual(caught.exception.reason, EMAIL_VERIFICATION_REASON)
+                else:
+                    self.assertIsNone(caught.exception.reason)
+                self.assertNotIn(EMAIL_VERIFICATION_REASON, str(caught.exception))
+                for secret in ("invented@example.invalid", "PIN-000000", "INVENTED-SECRET"):
+                    self.assertNotIn(secret, str(caught.exception))
+                prompt.assert_not_called()
+                post.assert_not_called()
+                self.assertFalse(self.output.exists())
+
+    def test_cli_stops_before_prompt_when_email_verification_is_required(self):
+        for assets in (EMAIL_VERIFICATION_ASSETS, REPLACED_LOGIN_ASSETS):
+            with self.subTest(assets=assets[1][-1]):
+                output, errors = io.StringIO(), io.StringIO()
+                with patch.object(d, "_read_public_assets", return_value=assets):
+                    with patch.object(d, "_credentials") as prompt:
+                        with patch.object(d, "_post") as post:
+                            with (
+                                contextlib.redirect_stdout(output),
+                                contextlib.redirect_stderr(errors),
+                            ):
+                                code = client.main(["retrieve", "--output", str(self.output)])
+                self.assertEqual(code, 2)
+                self.assertEqual(output.getvalue(), "")
+                self.assertEqual(
+                    errors.getvalue().splitlines(),
+                    [f"18Birdies retrieval error: {OFFICIAL_FLOW_ERROR}"],
+                )
+                for secret in ("invented@example.invalid", "PIN-000000", "sendVerificationCode"):
+                    self.assertNotIn(secret, errors.getvalue())
+                prompt.assert_not_called()
+                post.assert_not_called()
+                self.assertFalse(self.output.exists())
+
+    def test_empty_public_assets_do_not_post_a_password(self):
+        with patch.object(d, "_read_public_assets", return_value=("<html></html>", [], [])):
+            with patch.object(d, "_credentials") as prompt:
+                with patch.object(d, "_post") as post:
+                    with self.assertRaisesRegex(
+                        RetrievalError, "Official service returned an error"
+                    ):
+                        d.retrieve_direct(self.output)
+        prompt.assert_not_called()
+        post.assert_not_called()
+
+    def test_public_asset_failure_is_redacted_and_does_not_post(self):
+        with patch.object(d, "_read_public_assets", side_effect=OSError(PASSWORD)):
+            with patch.object(d, "_post") as post:
+                with self.assertRaisesRegex(RetrievalError, "Secure HTTP request failed") as caught:
+                    d.retrieve_direct(self.output)
+        self.assertNotIn(PASSWORD, str(caught.exception))
+        self.assertIsNone(caught.exception.reason)
+        post.assert_not_called()
+
+    def test_response_challenge_keeps_the_official_flow_sentence_after_one_post(self):
+        with patch.object(d, "_credentials", return_value=(ACCOUNT, PASSWORD)):
+            with patch.object(d, "_post", return_value=b'{"result":"MFA_REQUIRED"}') as post:
+                with self.assertRaises(RetrievalError) as caught:
+                    d.retrieve_direct(self.output)
+        self.assertEqual(str(caught.exception), OFFICIAL_FLOW_ERROR)
+        self.assertIsNone(caught.exception.reason)
+        self.assertEqual(post.call_count, 1)
+        self.assertEqual(post.call_args.args[0], d.LOGIN_PATH)
+
+    def test_cli_ignores_a_reason_that_is_not_the_stable_token(self):
+        leaked = RetrievalError(OFFICIAL_FLOW_ERROR, reason="invented@example.invalid PIN-000000")
+        self.assertEqual(
+            client._cli_error(leaked),
+            f"18Birdies retrieval error: {OFFICIAL_FLOW_ERROR}",
+        )
+        self.assertNotIn("example.invalid", client._cli_error(leaked))
+        self.assertNotIn("PIN-000000", client._cli_error(leaked))
+        official = RetrievalError(OFFICIAL_FLOW_ERROR, reason=EMAIL_VERIFICATION_REASON)
+        self.assertEqual(
+            client._cli_error(official).splitlines(),
+            [
+                f"18Birdies retrieval error: {OFFICIAL_FLOW_ERROR}",
+                EMAIL_VERIFICATION_REASON,
+            ],
+        )
+
+
+class PublicAssetGateTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.output = Path(self.directory.name) / "new.json"
+        self.guard = contextlib.ExitStack()
+        self.addCleanup(self.guard.close)
+        self.guard.enter_context(
+            patch.dict(os.environ, {"DEBUG": "", "PWDEBUG": "", "SSLKEYLOGFILE": ""})
+        )
+
+    def connection(self, spec):
+        connection = MagicMock()
+
+        def request(method, path, body=None, headers=None):
+            connection.sent = (method, path, body, dict(headers or {}))
+
+        connection.request.side_effect = request
+
+        def getresponse():
+            response = MagicMock()
+            response.status = spec["status"]
+            headers = spec.get("headers", {})
+            response.getheader.side_effect = lambda key, default=None: headers.get(key, default)
+            response.read1.side_effect = [spec.get("data", b""), b""]
+            return response
+
+        connection.getresponse.side_effect = getresponse
+        return connection
+
+    def test_public_get_never_requests_login_export_or_send_code(self):
+        factory = MagicMock()
+        deadline = d.time.monotonic() + 30
+        for path in (
+            d.LOGIN_PATH,
+            d.EXPORT_PATH,
+            "/usercentral/api/user/sendVerificationCode",
+            "https://evil.example/steal.js",
+            "https://user:secret@18birdies.com/file.js",
+            "https://18birdies.com:444/file.js",
+        ):
+            url = path if path.startswith("http") else f"https://18birdies.com{path}"
+            with self.subTest(url=url):
+                with self.assertRaises(RetrievalError):
+                    d._public_get(url, deadline, connection_factory=factory)
+        factory.assert_not_called()
+
+    def test_recorded_public_get_has_no_body_token_or_cookie(self):
+        seen = {}
+
+        def factory(host, timeout):
+            connection = self.connection({"status": 200, "data": b"asset"})
+            original = connection.request.side_effect
+
+            def request(method, path, body=None, headers=None):
+                seen["call"] = (method, path, body, headers)
+                return original(method, path, body=body, headers=headers)
+
+            connection.request.side_effect = request
+            seen["connection"] = connection
+            self.assertEqual(host, "18birdies.com")
+            self.assertGreater(timeout, 0)
+            return connection
+
+        self.assertEqual(
+            d._public_get(
+                "https://18birdies.com/download-account-data/?v=1",
+                d.time.monotonic() + 30,
+                connection_factory=factory,
+            ),
+            "asset",
+        )
+        method, path, body, headers = seen["call"]
+        self.assertEqual(method, "GET")
+        self.assertEqual(path, "/download-account-data/?v=1")
+        self.assertIsNone(body)
+        self.assertNotIn("Token", headers)
+        self.assertNotIn("Cookie", headers)
+        self.assertNotIn("Authorization", headers)
+        seen["connection"].close.assert_called_once()
+        seen["connection"].set_debuglevel.assert_called_once_with(0)
+
+    def test_public_get_refuses_off_host_redirect_and_send_code_redirect(self):
+        for location in (
+            "https://evil.example/steal.js",
+            "https://18birdies.com/usercentral/api/user/sendVerificationCode",
+            "https://18birdies.com/usercentral/api/user/userLogin",
+        ):
+            with self.subTest(location=location):
+                calls = []
+
+                def factory(host, timeout, location=location, calls=calls):
+                    calls.append(host)
+                    return self.connection({"status": 302, "headers": {"Location": location}})
+
+                with self.assertRaises(RetrievalError):
+                    d._public_get(
+                        "https://18birdies.com/download-account-data/",
+                        d.time.monotonic() + 30,
+                        connection_factory=factory,
+                    )
+                self.assertEqual(calls, ["18birdies.com"])
+
+    def test_public_get_follows_one_same_host_redirect(self):
+        specs = [
+            {
+                "status": 302,
+                "headers": {"Location": "https://18birdies.com/_astro/SignIn.example.js"},
+            },
+            {"status": 200, "data": b"c.password=p"},
+        ]
+        calls = []
+
+        def factory(host, timeout):
+            calls.append(host)
+            return self.connection(specs.pop(0))
+
+        text = d._public_get(
+            "https://18birdies.com/download-account-data/",
+            d.time.monotonic() + 30,
+            connection_factory=factory,
+        )
+        self.assertEqual(text, "c.password=p")
+        self.assertEqual(calls, ["18birdies.com", "18birdies.com"])
+
+    def test_public_get_stops_after_too_many_redirects(self):
+        calls = []
+
+        def factory(host, timeout):
+            calls.append(host)
+            return self.connection(
+                {
+                    "status": 302,
+                    "headers": {"Location": "https://18birdies.com/download-account-data/"},
+                }
+            )
+
+        with self.assertRaisesRegex(RetrievalError, "Redirect refused"):
+            d._public_get(
+                "https://18birdies.com/download-account-data/",
+                d.time.monotonic() + 30,
+                connection_factory=factory,
+            )
+        self.assertEqual(len(calls), d._MAX_PUBLIC_REDIRECTS + 1)
+        self.assertTrue(all(host == "18birdies.com" for host in calls))
+
+    def test_public_get_refuses_bad_responses_without_keeping_a_body(self):
+        cases = [
+            {"status": 500, "data": b"SECRET-BODY"},
+            {"status": 200, "headers": {"Content-Encoding": "gzip"}, "data": b"SECRET-BODY"},
+            {"status": 200, "headers": {"Content-Length": "bad"}, "data": b"x"},
+            {"status": 200, "headers": {"Content-Length": "0"}, "data": b""},
+            {"status": 200, "headers": {"Content-Length": str(d.PUBLIC_ASSET_MAX_BYTES + 1)}},
+            {"status": 200, "headers": {"Content-Length": "4"}, "data": b"ab"},
+            {"status": 200, "data": b""},
+            {"status": 302, "headers": {"Location": "https://18birdies.com/has space.js"}},
+        ]
+        for spec in cases:
+            with self.subTest(spec=spec):
+                with self.assertRaises(RetrievalError) as caught:
+                    d._public_get(
+                        "https://18birdies.com/download-account-data/",
+                        d.time.monotonic() + 30,
+                        connection_factory=lambda host, timeout, spec=spec: self.connection(spec),
+                    )
+                self.assertNotIn("SECRET-BODY", str(caught.exception))
+
+    def test_email_verification_page_stops_before_any_post(self):
+        pages = {
+            "/download-account-data/": (
+                '<html><script src="/_astro/DownloadAccountData.example.js"></script></html>'
+            ),
+            "/_astro/DownloadAccountData.example.js": (
+                'import"./SignIn.example.js";e(y,{emailVerification:!0});'
+                "/* invented@example.invalid PIN-000000 */"
+            ),
+            "/_astro/SignIn.example.js": (
+                "fetch('/usercentral/api/user/sendVerificationCode',{account:'invented@example.invalid'});"
+                "T?(c.verificationCode=p):c.password=p;"
+                "fetch('/usercentral/api/user/userLogin',c);"
+            ),
+        }
+        recorded = []
+
+        def factory(host, timeout):
+            connection = MagicMock()
+
+            def request(method, path, body=None, headers=None):
+                recorded.append((method, path, body, headers))
+                connection.path = path
+
+            connection.request.side_effect = request
+
+            def getresponse():
+                response = MagicMock()
+                response.status = 200
+                response.getheader.side_effect = lambda key, default=None: {
+                    "Content-Type": "text/html"
+                }.get(key, default)
+                data = pages[connection.path].encode()
+                response.read1.side_effect = [data, b""]
+                return response
+
+            connection.getresponse.side_effect = getresponse
+            self.assertEqual(host, "18birdies.com")
+            return connection
+
+        with patch.object(d, "_credentials") as prompt:
+            with patch.object(d, "_post") as post:
+                with self.assertRaises(RetrievalError) as caught:
+                    d.retrieve_direct(self.output, _connection_factory=factory, _unattended=True)
+        self.assertEqual(str(caught.exception), OFFICIAL_FLOW_ERROR)
+        self.assertEqual(caught.exception.reason, EMAIL_VERIFICATION_REASON)
+        prompt.assert_not_called()
+        post.assert_not_called()
+        self.assertTrue(recorded)
+        for method, path, body, headers in recorded:
+            self.assertEqual(method, "GET")
+            self.assertIsNone(body)
+            self.assertNotIn("Token", headers)
+            self.assertNotIn("sendVerificationCode", path)
+            self.assertNotIn("userLogin", path)
+        joined = "".join(path for _method, path, _body, _headers in recorded)
+        self.assertNotIn("invented@example.invalid", joined)
+        self.assertNotIn("PIN-000000", joined)
+        self.assertFalse(self.output.exists())
+
+    def test_oversized_public_asset_is_refused(self):
+        payload = b"x" * (d.PUBLIC_ASSET_MAX_BYTES + 1)
+        with self.assertRaisesRegex(RetrievalError, "exceeds its byte limit"):
+            d._public_get(
+                "https://18birdies.com/download-account-data/",
+                d.time.monotonic() + 30,
+                connection_factory=lambda host, timeout: self.connection(
+                    {"status": 200, "data": payload}
+                ),
+            )
+
+    def test_expired_deadline_does_not_connect_or_prompt(self):
+        with patch.object(d.time, "monotonic", side_effect=[0, 10**9]):
+            with patch.object(d, "_credentials") as prompt:
+                with patch.object(d.http.client, "HTTPSConnection") as constructor:
+                    with self.assertRaisesRegex(RetrievalError, "Network timeout"):
+                        d.retrieve_direct(self.output)
+        constructor.assert_not_called()
+        prompt.assert_not_called()

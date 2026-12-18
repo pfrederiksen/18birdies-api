@@ -1,8 +1,11 @@
 """Browser-free email/password export protocol observed in official public assets.
 
-Default terminal mode uses no cookies, credential files, redirects, proxies,
-retries, or endpoint discovery. Private injection seams support offline cloud
-adapter tests. HTTP and provider errors never include response payloads.
+Default terminal mode uses no cookies, credential files, proxies, retries, or
+endpoint discovery. Credential POSTs never follow redirects. A credential-free
+GET may follow same-host redirects while it reads the public export page, and
+that read finishes before any password POST. Private injection seams support
+offline cloud adapter tests. HTTP and provider errors never include response
+payloads.
 """
 
 import getpass
@@ -12,15 +15,31 @@ from pathlib import Path
 import sys
 import time
 from typing import Any
+from urllib.parse import urljoin, urlsplit
 import warnings
 
 from .client import MAX_BYTES
-from .retrieval import RetrievalError, check_destination, save_json
+from .protocol_assets import (
+    OFFICIAL_EXPORT_PAGE,
+    PUBLIC_ASSET_MAX_BYTES,
+    SEND_VERIFICATION_CODE_PATH,
+    collect_same_host_scripts,
+    email_verification_enabled,
+    password_login_replaced,
+)
+from .retrieval import (
+    EMAIL_VERIFICATION_REASON,
+    OFFICIAL_FLOW_ERROR,
+    RetrievalError,
+    check_destination,
+    save_json,
+)
 
 HOST = "18birdies.com"
 LOGIN_PATH = "/usercentral/api/user/userLogin"
 EXPORT_PATH = "/usercentral/api/user/getMyData"
 AUTH_MAX_BYTES = 64 * 1024
+_MAX_PUBLIC_REDIRECTS = 5
 
 
 def validate_login(account: object, password: object) -> tuple[str, str]:
@@ -135,6 +154,138 @@ def _post(
             connection.close()
 
 
+def _public_target(url: str) -> str:
+    """Return a same-host path, or refuse login, export, and send-code URLs."""
+    parts = urlsplit(url)
+    if (
+        parts.scheme != "https"
+        or parts.hostname != HOST
+        or parts.port not in (None, 443)
+        or parts.username is not None
+        or parts.password is not None
+    ):
+        raise RetrievalError("Redirect refused; direct retrieval requires the official HTTPS flow")
+    path = parts.path or "/"
+    if (
+        path.startswith(LOGIN_PATH)
+        or path.startswith(EXPORT_PATH)
+        or path.startswith(SEND_VERIFICATION_CODE_PATH)
+        or "sendVerificationCode" in path
+    ):
+        raise RetrievalError("Unsupported retrieval path")
+    if parts.query:
+        return f"{path}?{parts.query}"
+    return path
+
+
+def _public_get(url: str, deadline: float, *, connection_factory: Any = None) -> str:
+    """GET one public asset. No body, token, cookie, or credential."""
+    current = url
+    redirects = 0
+    while True:
+        target = _public_target(current)
+        factory = connection_factory or http.client.HTTPSConnection
+        connection = factory(HOST, timeout=_remaining(deadline))
+        response = None
+        try:
+            connection.set_debuglevel(0)
+            connection.connect()
+            _set_timeout(connection, deadline)
+            connection.request(
+                "GET",
+                target,
+                body=None,
+                headers={
+                    "Accept": "text/html,application/javascript,*/*",
+                    "Accept-Encoding": "identity",
+                },
+            )
+            _set_timeout(connection, deadline)
+            transport = connection.sock
+            response = connection.getresponse()
+            status = response.status
+            if 300 <= status < 400:
+                location = response.getheader("Location")
+                redirects += 1
+                if (
+                    redirects > _MAX_PUBLIC_REDIRECTS
+                    or not isinstance(location, str)
+                    or not location.strip()
+                    or any(character.isspace() for character in location.strip())
+                ):
+                    raise RetrievalError(
+                        "Redirect refused; direct retrieval requires the official HTTPS flow"
+                    )
+                current = urljoin(current, location.strip())
+                continue
+            if status != 200:
+                raise RetrievalError("Official service returned an error; no retry was attempted")
+            encoding = response.getheader("Content-Encoding", "identity")
+            if not isinstance(encoding, str) or encoding.lower() != "identity":
+                raise RetrievalError(
+                    "Compressed HTTP responses are unsupported; no archive was saved"
+                )
+            declared: int | None = None
+            length = response.getheader("Content-Length")
+            if length is not None:
+                try:
+                    declared = int(length)
+                except ValueError:
+                    raise RetrievalError("Invalid response size; no archive was saved") from None
+                if declared <= 0 or declared > PUBLIC_ASSET_MAX_BYTES:
+                    raise RetrievalError("Official response is empty or exceeds its byte limit")
+            chunks = bytearray()
+            while True:
+                _set_timeout(connection, deadline, transport)
+                chunk = response.read1(min(65536, PUBLIC_ASSET_MAX_BYTES + 1 - len(chunks)))
+                _remaining(deadline)
+                if not chunk:
+                    break
+                chunks.extend(chunk)
+                if len(chunks) > PUBLIC_ASSET_MAX_BYTES:
+                    raise RetrievalError("Official response exceeds its byte limit")
+            if not chunks or (declared is not None and len(chunks) != declared):
+                raise RetrievalError("Official response is empty or incomplete")
+            return bytes(chunks).decode("utf-8", errors="replace")
+        finally:
+            try:
+                if response is not None:
+                    response.close()
+            finally:
+                connection.close()
+
+
+def _read_public_assets(
+    deadline: float,
+    *,
+    connection_factory: Any = None,
+) -> tuple[str, list[str], list[str]]:
+    """GET the public export page and its same-host scripts. No credentials."""
+
+    def read(asset_url: str) -> str:
+        return _public_get(asset_url, deadline, connection_factory=connection_factory)
+
+    page = read(OFFICIAL_EXPORT_PAGE)
+    urls, bodies = collect_same_host_scripts(page, read)
+    return page, urls, bodies
+
+
+def _reject_replaced_password_login(
+    page: str,
+    bodies: list[str],
+    *,
+    unattended: bool,
+) -> None:
+    """Stop before userLogin when the public page no longer posts a password."""
+    if email_verification_enabled(page, *bodies) or password_login_replaced(page, *bodies):
+        raise RetrievalError(
+            OFFICIAL_FLOW_ERROR,
+            reason=EMAIL_VERIFICATION_REASON if unattended else None,
+        )
+    if not bodies:
+        raise RetrievalError("Official service returned an error; no retry was attempted")
+
+
 def _credentials() -> tuple[str, str]:
     if not sys.stdin.isatty() or not sys.stderr.isatty():
         raise RetrievalError("Direct retrieval requires an interactive terminal with hidden input")
@@ -157,15 +308,23 @@ def retrieve_direct(
     _credential_provider: Any = None,
     _post_request: Any = None,
     _validate_login: bool = True,
+    _connection_factory: Any = None,
+    _unattended: bool = False,
 ) -> dict[str, Any]:
     """Prompt securely, authenticate once, fetch once, and discard session state.
 
     `_validate_login` is false only for the offline opaque-placeholder seam.
-    Live terminal and cloud-env retrieval always validate.
+    Live terminal and cloud-env retrieval always validate. Both read the public
+    export page before any password POST.
     """
     check_destination(destination, timeout)
     account = password = token = ""
     try:
+        page, _script_urls, bodies = _read_public_assets(
+            time.monotonic() + timeout,
+            connection_factory=_connection_factory,
+        )
+        _reject_replaced_password_login(page, bodies, unattended=_unattended)
         account, password = (_credential_provider or _credentials)()
         if _validate_login:
             account, password = validate_login(account, password)
@@ -205,9 +364,7 @@ def retrieve_direct(
                 for marker in ("CAPTCHA", "MFA", "CHALLENGE", "VERIFICATION", "TWO_FACTOR")
             )
         ):
-            raise RetrievalError(
-                "Security verification required; complete the official account flow"
-            )
+            raise RetrievalError(OFFICIAL_FLOW_ERROR)
         received = document.get("token")
         document.clear()
         if (

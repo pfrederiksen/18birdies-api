@@ -1806,10 +1806,13 @@ class EighteenBirdiesClient:
 
 def _cli_error(error: BaseException) -> str:
     """Fixed CLI text. Paths, ids, and provider payloads stay out of the message."""
-    from .retrieval import RetrievalError
+    from .retrieval import EMAIL_VERIFICATION_REASON, RetrievalError
 
     if isinstance(error, RetrievalError):
-        return f"18Birdies retrieval error: {error}"
+        message = f"18Birdies retrieval error: {error}"
+        if error.reason == EMAIL_VERIFICATION_REASON:
+            return f"{message}\n{EMAIL_VERIFICATION_REASON}"
+        return message
     if isinstance(error, ReducedArchiveError):
         return (
             "18Birdies export error: this export omits rounds already in the store. "

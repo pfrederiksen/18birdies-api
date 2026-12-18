@@ -235,12 +235,21 @@ publishing it without replacing any file or symlink. POSIX output uses mode
 links. Retrieved archives include private account categories beyond golf.
 Use `import` explicitly to keep golf data only.
 
-The direct flow reproduces the email/password login and export POSTs observed
-in the official website's public client assets. It is an unofficial integration,
-not a published or guaranteed API. Phone verification, social sign-in, MFA,
-CAPTCHA, redirects, access denial, and bot challenges are not automated. The
-command stops with a safe error when a response requires unsupported action;
-use the official account flow to resolve it. No browser launches automatically.
+The direct flow sends one `{"account", "password"}` POST, the password login
+the SignIn component still uses by default. Since the 2026-12-17 1:01 AM Pacific
+asset publish, the download page's Verify control calls `sendVerificationCode`
+and sign-in sends `verificationCode`. This package does not call
+`sendVerificationCode` and does not submit a code. Before any password POST,
+direct and `cloud-env` retrieval read the public export page. While that page
+requires email verification, or the password field on `userLogin` has been
+replaced, the command stops with `Security verification required; complete the
+official account flow` and does not contact `userLogin`. Unattended `cloud-env`
+keeps that sentence and prints `email_verification_required` on the next stderr
+line, with no account, code, or response body. When a password POST is still
+the page's login, one login response is the limit. Phone verification, social
+sign-in, MFA, CAPTCHA, redirects, access denial, and bot challenges are not
+automated. Use `--method browser` and complete Verify on the official page
+yourself. No browser launches automatically.
 
 `--timeout` (30–900 seconds, default 300) sets a shared network deadline after
 hidden credential entry. Individual socket operations have at most 30 seconds;

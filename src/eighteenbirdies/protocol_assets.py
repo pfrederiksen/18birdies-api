@@ -5,6 +5,7 @@ official page, the same-host scripts it references, and the chunks those
 scripts import, then asks these helpers whether the paths are still named.
 """
 
+from collections.abc import Callable, Iterable
 from html.parser import HTMLParser
 import re
 from urllib.parse import urljoin, urlsplit
@@ -14,7 +15,21 @@ OFFICIAL_HOST = urlsplit(OFFICIAL_ORIGIN).hostname
 OFFICIAL_EXPORT_PAGE = "https://18birdies.com/download-account-data/"
 LOGIN_PATH = "/usercentral/api/user/userLogin"
 EXPORT_PATH = "/usercentral/api/user/getMyData"
+SEND_VERIFICATION_CODE_PATH = "/usercentral/api/user/sendVerificationCode"
 REQUIRED_PATHS = (LOGIN_PATH, EXPORT_PATH)
+MAX_PUBLIC_SCRIPTS = 25
+PUBLIC_ASSET_MAX_BYTES = 2_000_000
+
+# Published bundles write `true` as `!0`. The default parameter stays `=!1`.
+_EMAIL_VERIFICATION_ON = re.compile(
+    r"emailVerification\b\s*(?::\s*|\w*\s*=\s*)(?:!\s*0|true)\b",
+    re.IGNORECASE,
+)
+_PASSWORD_ASSIGNMENT = re.compile(r"""\.password\s*=|["']password["']\s*:|\bpassword\s*:""")
+_VERIFICATION_CODE_ASSIGNMENT = re.compile(
+    r"""\.verificationCode\s*=|["']verificationCode["']\s*:|\bverificationCode\s*:"""
+)
+_SIGN_IN_FILE = re.compile(r"(?:^|/)(SignIn\.[A-Za-z0-9_-]+\.js)$")
 
 
 class _ScriptLinks(HTMLParser):
@@ -82,3 +97,64 @@ def paths_present(*texts: str) -> dict[str, bool]:
     """Report which required export paths appear in the supplied public text."""
     combined = "\n".join(texts)
     return {path: path in combined for path in REQUIRED_PATHS}
+
+
+def collect_same_host_scripts(
+    page_html: str,
+    read_script: Callable[[str], str],
+    *,
+    max_scripts: int = MAX_PUBLIC_SCRIPTS,
+    page_url: str = OFFICIAL_EXPORT_PAGE,
+) -> tuple[list[str], list[str]]:
+    """Fetch same-host scripts linked by the page and imported by those scripts."""
+    pending = linked_scripts(page_html, page_url)
+    seen: list[str] = []
+    bodies: list[str] = []
+    while pending and len(seen) < max_scripts:
+        url = pending.pop(0)
+        if url in seen:
+            continue
+        seen.append(url)
+        body = read_script(url)
+        bodies.append(body)
+        for child in imported_scripts(body, url):
+            if child not in seen and child not in pending:
+                pending.append(child)
+    return seen, bodies
+
+
+def email_verification_enabled(*texts: str) -> bool:
+    """True when a public asset turns SignIn email verification on."""
+    return any(_EMAIL_VERIFICATION_ON.search(text) is not None for text in texts)
+
+
+def password_login_replaced(*texts: str) -> bool:
+    """True when sendVerificationCode is the login and password is no longer sent.
+
+    Phone sign-in already calls sendVerificationCode while the email branch can
+    still assign password. That bundle is not a replacement. Replacement is a
+    userLogin payload that assigns verificationCode and does not assign password.
+    """
+    combined = "\n".join(texts)
+    if "sendVerificationCode" not in combined or LOGIN_PATH not in combined:
+        return False
+    has_password = _PASSWORD_ASSIGNMENT.search(combined) is not None
+    has_code = _VERIFICATION_CODE_ASSIGNMENT.search(combined) is not None
+    return has_code and not has_password
+
+
+def sign_in_filenames(urls: Iterable[str]) -> list[str]:
+    """Return SignIn asset filenames from same-host script URLs, in crawl order."""
+    names: list[str] = []
+    for url in urls:
+        match = _SIGN_IN_FILE.search(urlsplit(url).path)
+        if match is not None and match.group(1) not in names:
+            names.append(match.group(1))
+    return names
+
+
+def sign_in_asset_log(urls: Iterable[str]) -> str:
+    """One secret-free log line naming the SignIn file, or none."""
+    names = sign_in_filenames(urls)
+    listed = ", ".join(names) if names else "none"
+    return f"SignIn asset: {listed}"

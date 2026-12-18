@@ -109,6 +109,7 @@ def _retrieve_synthetic(
         timeout=timeout,
         _credential_provider=partial(_placeholder_credentials, values),
         _post_request=partial(direct._post, _connection_factory=factory),
+        _connection_factory=factory,
         # Placeholders are opaque tokens, not email addresses. This seam is offline.
         _validate_login=False,
     )
@@ -157,6 +158,8 @@ def retrieve_environment(
             timeout=timeout,
             _credential_provider=lambda: (account, password),
             _post_request=partial(direct._post, _connection_factory=factory),
+            _connection_factory=factory,
+            _unattended=True,
         )
     except RetrievalError:
         raise
