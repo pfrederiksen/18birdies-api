@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Direct and `cloud-env` retrieval stop before a password POST when the public
+  export page requires email verification or `sendVerificationCode` has replaced
+  that password login. Unattended `cloud-env` stderr keeps the official-flow
+  sentence and adds `email_verification_required`. The weekly protocol check
+  fails on that login change and logs the SignIn filename. This package does
+  not call `sendVerificationCode`.
+
 ## 0.4.0
 
 - Scoring buckets now include average putts, fairway percentage, and

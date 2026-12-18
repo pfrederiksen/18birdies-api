@@ -39,7 +39,12 @@ can set the proxy and one of those trusted CAs can read the email, password,
 token, and archive. Environment values use the same email and password checks
 as hidden terminal input.
 
-Login and export each get one attempt under a shared deadline. Redirects, access
+Login and export each get one attempt under a shared deadline. Before that
+password POST, retrieval reads the public export page. While the page requires
+email verification, or the password field has been replaced, `cloud-env` stops
+without posting credentials. Stderr keeps `Security verification required;
+complete the official account flow` and adds `email_verification_required`.
+That line has no account, code, or response body. Redirects, access
 denials, known security challenges, unsupported responses, and invalid archives
 stop retrieval. No credentials, provider bodies, or tokens appear in diagnostics.
 Saved archives contain private account data; keep them outside the repository.

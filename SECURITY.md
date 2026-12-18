@@ -18,7 +18,18 @@ requests or telemetry calls. Explicit `retrieve` uses the official HTTPS
 email/password export flow; hidden interactive input and the returned token are
 kept in process memory, never persisted or logged. No redirects, automatic
 retries, cookies, credential stores, or existing browser sessions are used.
-Security challenges and denials stop direct retrieval. An explicitly selected
+Since the 2026-12-17 1:01 AM Pacific asset publish, the download page has two
+login shapes. Verify calls `sendVerificationCode` and sign-in submits
+`verificationCode`. This package still sends only `{"account", "password"}`,
+does not call `sendVerificationCode`, and stops after one login response when
+a password POST is still the page's login. Direct and `cloud-env` retrieval
+stop before that password POST while the public page requires email
+verification or `sendVerificationCode` has replaced the password field.
+The fixed stderr sentence is `Security verification required; complete the
+official account flow`. An unattended `cloud-env` stop also prints
+`email_verification_required` and nothing from the account, the code, or the
+response. `--method browser` is how a person completes Verify on the official
+page. Security challenges and denials stop direct retrieval. An explicitly selected
 `--method browser` fallback opens a fresh visible browser for user authentication.
 No persistent browser profile is created. Retrieved archives contain the complete
 account data. Files are not encrypted; Python cannot guarantee memory erasure.

@@ -1,27 +1,56 @@
 # Official export flow: evidence and compatibility
 
-Inspected 2026-10-24 without account credentials. The official entry point is
+Inspected 2026-10-24 without account credentials. The same public page was
+checked again after the asset publish at 2026-12-17 1:01 AM Pacific
+(`Last-Modified: Thu, 17 Dec 2026 09:01:00 GMT`). The official entry point is
 <https://18birdies.com/download-account-data/>. Public client assets linked by
-that page establish the protocol, rather than guessed endpoints:
+that page establish the protocol, rather than guessed endpoints.
 
-- [Sign-in component](https://18birdies.com/_astro/SignIn.9cfce424.js): for email
-  input, sends `{"account": email, "password": password}` to
-  `/usercentral/api/user/userLogin`. A successful JSON response has a `token`.
-  `INVALID_ACCOUNT_OR_PASSWORD` is an observed rejection result. The component
-  separately supports phone verification; this CLI does not automate that flow.
+Two login shapes appear in those assets:
+
+- **Password login** is still the SignIn component's default. It posts
+  `{"account", "password"}` to `/usercentral/api/user/userLogin`. A successful
+  JSON response has a `token`. `INVALID_ACCOUNT_OR_PASSWORD` is an observed
+  rejection result. This package sends only that object. It does not call
+  `/usercentral/api/user/sendVerificationCode` and it does not submit a
+  `verificationCode`. Phone verification was already a separate flow.
+- **Email verification** is what the download page has used since the 2026-12-17
+  1:01 AM Pacific publish. The page mounts SignIn with email verification on
+  (the published bundle writes that as `emailVerification:!0`). The Verify
+  control posts the account to `sendVerificationCode`, and the sign-in control
+  then posts `verificationCode` to `userLogin`. This CLI leaves both code flows
+  on the official page.
+
+Fail closed before a password POST. Direct retrieval and
+`retrieve --method cloud-env` read the public page and the same-host scripts it
+references. While that page enables email verification, or while
+`sendVerificationCode` has replaced the password field on `userLogin`, they
+stop with `Security verification required; complete the official account flow`
+and do not post a password, a code, or an export request. An unattended
+`cloud-env` stop keeps that sentence and prints `email_verification_required`
+on the next stderr line. That token is not an account, a code, or a response
+body. When the public page again shows the password login, one password POST
+still runs, and one login response is still the limit: a challenge, a denial,
+or an unusable token stops the flow before any export request.
+`--method browser` opens the official page so a person can complete Verify and
+select Request My Data. `--method cloud` stays blocked and sends no request.
+
 - [HTTP helper](https://18birdies.com/_astro/birdiesFetch.18a6879b.js): uses HTTPS
   on `18birdies.com`, POST, JSON content type, and the `Token` request header
   when a token is supplied.
-- [Export component](https://18birdies.com/_astro/DownloadAccountData.41460882.js):
-  sends `{}` to `/usercentral/api/user/getMyData` with that token. On receipt of
-  a `myData` JSON object, the browser serializes the response into a UTF-8
-  `data:text/plain;charset=utf-8,` URL named `18Birdies_archive.json`.
+- Export component: sends `{}` to `/usercentral/api/user/getMyData` with that
+  token. On receipt of a `myData` JSON object, the browser serializes the
+  response into a UTF-8 `data:text/plain;charset=utf-8,` URL named
+  `18Birdies_archive.json`. Asset filenames change; the weekly job logs the
+  SignIn filename it actually fetched.
 
 This is the official website's actual protocol, **not a published supported SDK
 or API contract**. Assets, schema, authentication requirements, and availability
 can change. Nothing here guarantees direct HTTP will be accepted for an account.
-Only email/password is implemented for direct retrieval. The default terminal mode makes no credentialed requests until hidden input
-succeeds in an interactive terminal. Explicit cloud-env input is documented in
+Only the password login above is implemented for direct retrieval, and only
+after the public page still shows that shape. The page check is a
+credential-free GET. The default terminal mode sends no password until hidden
+input succeeds in an interactive terminal. Explicit cloud-env input is documented in
 [Cloud preparation](CLOUD_PREPARATION.md).
 No terminal echo fallback is permitted. Tests use invented accounts and tokens.
 
@@ -66,7 +95,9 @@ still `https://18birdies.com/`, and its Chromium process does not inherit
 fetches this public page, same-host `.js` URLs in that HTML (including Astro
 `component-url` values), and their `./file.js` and `/_astro/file.js` imports.
 It sends no credentials. It fails if `userLogin` or `getMyData` is no longer
-named. Bare `_astro/file.js` strings are ignored because they do not resolve
-from a script that already lives in `/_astro`.
+named, if the download page enables email verification, or if
+`sendVerificationCode` replaces the password login this client sends. It logs
+the SignIn filename. Bare `_astro/file.js` strings are ignored because they do
+not resolve from a script that already lives in `/_astro`.
 Successful retrieval reports `"golf_only": false` because the saved file is the
 full account archive.

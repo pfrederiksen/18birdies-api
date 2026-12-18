@@ -11,7 +11,39 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from eighteenbirdies import client, cloud_transport as cloud, direct
-from eighteenbirdies.retrieval import RetrievalError
+from eighteenbirdies.retrieval import EMAIL_VERIFICATION_REASON, OFFICIAL_FLOW_ERROR, RetrievalError
+
+PASSWORD_LOGIN_ASSETS = (
+    '<html><script src="/_astro/SignIn.example.js"></script></html>',
+    ["https://18birdies.com/_astro/SignIn.example.js"],
+    [
+        'c.password=p;fetch("/usercentral/api/user/userLogin",c);'
+        'fetch("/usercentral/api/user/getMyData",{});'
+    ],
+)
+EMAIL_VERIFICATION_ASSETS = (
+    '<html><script src="/_astro/DownloadAccountData.example.js"></script></html>',
+    [
+        "https://18birdies.com/_astro/DownloadAccountData.example.js",
+        "https://18birdies.com/_astro/SignIn.example.js",
+    ],
+    [
+        'import"./SignIn.example.js";e(y,{emailVerification:!0,btnText:"Request My Data"});'
+        "/* invented@example.invalid PIN-000000 */",
+        'fetch("/usercentral/api/user/sendVerificationCode",{account:"invented@example.invalid"});'
+        "T?(c.verificationCode=p):c.password=p;"
+        'fetch("/usercentral/api/user/userLogin",c);',
+    ],
+)
+REPLACED_LOGIN_ASSETS = (
+    '<html><script src="/_astro/SignIn.example.js"></script></html>',
+    ["https://18birdies.com/_astro/SignIn.example.js"],
+    [
+        'fetch("/usercentral/api/user/sendVerificationCode",{account:"invented@example.invalid"});'
+        "c.verificationCode=PIN-000000;"
+        'fetch("/usercentral/api/user/userLogin",c);',
+    ],
+)
 
 SAMPLE = Path(__file__).resolve().parents[1] / "examples/synthetic-export.json"
 
@@ -31,6 +63,11 @@ class CloudTransportTests(unittest.TestCase):
         self.environment = patch.dict(os.environ, {"DEBUG": "", "PWDEBUG": "", "SSLKEYLOGFILE": ""})
         self.environment.start()
         self.addCleanup(self.environment.stop)
+        self.assets = patch.object(
+            direct, "_read_public_assets", return_value=PASSWORD_LOGIN_ASSETS
+        )
+        self.assets.start()
+        self.addCleanup(self.assets.stop)
 
     def factory(self, host, port, **options):
         connection = MagicMock()
@@ -232,6 +269,11 @@ class EnvironmentCredentialTests(unittest.TestCase):
         self.environment = patch.dict(os.environ, {"DEBUG": "", "PWDEBUG": "", "SSLKEYLOGFILE": ""})
         self.environment.start()
         self.addCleanup(self.environment.stop)
+        self.assets = patch.object(
+            direct, "_read_public_assets", return_value=PASSWORD_LOGIN_ASSETS
+        )
+        self.assets.start()
+        self.addCleanup(self.assets.stop)
 
     def run_environment(self, factory=None):
         return cloud.retrieve_environment(
@@ -388,6 +430,52 @@ class EnvironmentCredentialTests(unittest.TestCase):
             self.assertNotIn("INVENTED-SECRET", str(caught.exception))
             self.assertEqual(len(self.connections), 1)
             self.assertEqual(list(self.output.parent.iterdir()), [])
+            self.assert_consumed()
+
+    def test_unattended_email_verification_stops_before_password_post(self):
+        account = self.values[cloud.ENV_EMAIL_KEY]
+        password = self.values[cloud.ENV_PASSWORD_KEY]
+        for assets in (EMAIL_VERIFICATION_ASSETS, REPLACED_LOGIN_ASSETS):
+            self.values[cloud.ENV_EMAIL_KEY] = account
+            self.values[cloud.ENV_PASSWORD_KEY] = password
+            self.connections.clear()
+            output, errors = io.StringIO(), io.StringIO()
+            original = cloud.retrieve_environment
+
+            def invoke(destination, original=original, **options):
+                return original(
+                    destination,
+                    _environment=self.values,
+                    _connection_factory=self.factory,
+                    **options,
+                )
+
+            with patch.object(direct, "_read_public_assets", return_value=assets):
+                with patch.object(cloud, "retrieve_environment", side_effect=invoke):
+                    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                        code = client.main(
+                            ["retrieve", "--method", "cloud-env", "--output", str(self.output)]
+                        )
+            self.assertEqual(code, 2)
+            self.assertEqual(output.getvalue(), "")
+            self.assertEqual(
+                errors.getvalue().splitlines(),
+                [
+                    f"18Birdies retrieval error: {OFFICIAL_FLOW_ERROR}",
+                    EMAIL_VERIFICATION_REASON,
+                ],
+            )
+            for secret in (
+                account,
+                password,
+                "invented@example.invalid",
+                "PIN-000000",
+                "Traceback",
+            ):
+                self.assertNotIn(secret, output.getvalue() + errors.getvalue())
+            self.assertNotIn("sendVerificationCode", errors.getvalue())
+            self.assertEqual(self.connections, [])
+            self.assertFalse(self.output.exists())
             self.assert_consumed()
 
 

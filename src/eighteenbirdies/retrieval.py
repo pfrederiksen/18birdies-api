@@ -18,8 +18,16 @@ ARCHIVE_NOTICE = (
 )
 
 
+OFFICIAL_FLOW_ERROR = "Security verification required; complete the official account flow"
+EMAIL_VERIFICATION_REASON = "email_verification_required"
+
+
 class RetrievalError(EighteenBirdiesError):
     """An acquisition error with a fixed, safe user-facing message."""
+
+    def __init__(self, message: str, *, reason: str | None = None) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 def save_download(url: str, destination: Path) -> dict:

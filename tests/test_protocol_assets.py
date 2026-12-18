@@ -5,9 +5,14 @@ import unittest
 from eighteenbirdies.protocol_assets import (
     EXPORT_PATH,
     LOGIN_PATH,
+    collect_same_host_scripts,
+    email_verification_enabled,
     imported_scripts,
     linked_scripts,
+    password_login_replaced,
     paths_present,
+    sign_in_asset_log,
+    sign_in_filenames,
 )
 
 
@@ -64,6 +69,97 @@ class ProtocolAssetTests(unittest.TestCase):
         )
         self.assertFalse(paths_present("no endpoints here")[LOGIN_PATH])
         self.assertFalse(paths_present(LOGIN_PATH)[EXPORT_PATH])
+
+    def test_email_verification_true_is_detected_and_the_default_is_not(self):
+        enabled = (
+            "e(y,{emailVerification:!0,btnText:'Request My Data'})",
+            "emailVerification: true",
+            "emailVerification:true",
+            "emailVerification: !0",
+        )
+        disabled = (
+            "function c2({emailVerification:i=!1})",
+            "emailVerification:!1",
+            "emailVerification: false",
+            "emailVerification:false",
+            "emailVerificationMode:!0",
+        )
+        for text in enabled:
+            with self.subTest(text=text):
+                self.assertTrue(email_verification_enabled(text))
+        for text in disabled:
+            with self.subTest(text=text):
+                self.assertFalse(email_verification_enabled(text))
+
+    def test_phone_code_path_does_not_replace_password_login(self):
+        both = (
+            'fetch("/usercentral/api/user/sendVerificationCode",{account:"invented@example.invalid"});'
+            "T?(c.verificationCode=p):c.password=p;"
+            'fetch("/usercentral/api/user/userLogin",c);'
+        )
+        self.assertFalse(password_login_replaced(both))
+        self.assertFalse(password_login_replaced("sendVerificationCode only"))
+        self.assertFalse(
+            password_login_replaced(
+                'c.verificationCode=p;fetch("/usercentral/api/user/userLogin",c);'
+            )
+        )
+
+    def test_send_code_without_password_replaces_the_login(self):
+        replaced = (
+            'fetch("/usercentral/api/user/sendVerificationCode",{account:"a"});'
+            "c.verificationCode=p;"
+            'fetch("/usercentral/api/user/userLogin",c);'
+        )
+        self.assertTrue(password_login_replaced(replaced))
+        quoted = (
+            'sendVerificationCode("/usercentral/api/user/sendVerificationCode");'
+            '{"verificationCode": "000000"};'
+            'post("/usercentral/api/user/userLogin");'
+        )
+        self.assertTrue(password_login_replaced(quoted))
+
+    def test_sign_in_filename_comes_from_the_url_path(self):
+        urls = [
+            "https://18birdies.com/_astro/SignIn.example.js?token=secret",
+            "https://18birdies.com/_astro/DownloadAccountData.example.js",
+            "https://18birdies.com/_astro/SignIn.example.js",
+            "https://18birdies.com/_astro/NotSignIn.example.js",
+        ]
+        self.assertEqual(sign_in_filenames(urls), ["SignIn.example.js"])
+        self.assertEqual(sign_in_asset_log(urls), "SignIn asset: SignIn.example.js")
+        self.assertEqual(sign_in_asset_log([]), "SignIn asset: none")
+
+    def test_collect_follows_same_host_imports_and_stops_at_the_cap(self):
+        page = (
+            '<script src="/_astro/DownloadAccountData.example.js"></script>'
+            '<script src="/_astro/DownloadAccountData.example.js"></script>'
+        )
+        files = {
+            "https://18birdies.com/_astro/DownloadAccountData.example.js": (
+                'import"./SignIn.example.js";'
+            ),
+            "https://18birdies.com/_astro/SignIn.example.js": "login",
+        }
+        seen = []
+
+        def read(url):
+            seen.append(url)
+            return files[url]
+
+        urls, bodies = collect_same_host_scripts(page, read, max_scripts=1)
+        self.assertEqual(urls, ["https://18birdies.com/_astro/DownloadAccountData.example.js"])
+        self.assertEqual(bodies, [files[urls[0]]])
+        self.assertEqual(seen, urls)
+        followed, followed_bodies = collect_same_host_scripts(page, read)
+        self.assertEqual(
+            followed,
+            [
+                "https://18birdies.com/_astro/DownloadAccountData.example.js",
+                "https://18birdies.com/_astro/SignIn.example.js",
+            ],
+        )
+        self.assertEqual(followed_bodies[1], "login")
 
 
 if __name__ == "__main__":

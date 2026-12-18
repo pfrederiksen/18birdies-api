@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Fail when the public export page no longer names the known API paths.
+"""Fail when the public export page no longer matches the password login.
 
 No credentials are sent. Responses are size-capped, and redirects that leave
-https://18birdies.com are refused. Failure text names the missing path only.
+https://18birdies.com are refused. Failure text names the missing path, the
+login-shape stop, and the SignIn filename. It does not include response bodies.
 """
 
 import sys
@@ -13,15 +14,15 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from eighteenbirdies.protocol_assets import (
     OFFICIAL_EXPORT_PAGE,
+    PUBLIC_ASSET_MAX_BYTES,
     REQUIRED_PATHS,
-    imported_scripts,
-    linked_scripts,
+    collect_same_host_scripts,
+    email_verification_enabled,
+    password_login_replaced,
     paths_present,
+    sign_in_asset_log,
 )
 
-MAX_SCRIPTS = 25
-
-MAX_BYTES = 2_000_000
 TIMEOUT = 20
 
 
@@ -47,8 +48,8 @@ def _read(url: str) -> str:
         final = urlsplit(response.geturl())
         if final.scheme != "https" or final.hostname != "18birdies.com":
             raise URLError("response left the official host")
-        data = response.read(MAX_BYTES + 1)
-    if len(data) > MAX_BYTES:
+        data = response.read(PUBLIC_ASSET_MAX_BYTES + 1)
+    if len(data) > PUBLIC_ASSET_MAX_BYTES:
         raise URLError("response exceeds the size limit")
     return data.decode("utf-8", errors="replace")
 
@@ -56,29 +57,29 @@ def _read(url: str) -> str:
 def main() -> int:
     try:
         page = _read(OFFICIAL_EXPORT_PAGE)
-        pending = linked_scripts(page)
-        seen: list[str] = []
-        bodies: list[str] = []
-        while pending and len(seen) < MAX_SCRIPTS:
-            url = pending.pop(0)
-            if url in seen:
-                continue
-            seen.append(url)
-            body = _read(url)
-            bodies.append(body)
-            for child in imported_scripts(body, url):
-                if child not in seen and child not in pending:
-                    pending.append(child)
+        seen, bodies = collect_same_host_scripts(page, _read)
     except (HTTPError, URLError, TimeoutError, ValueError):
         print("Official export page could not be read.", file=sys.stderr)
         return 1
+    print(sign_in_asset_log(seen), file=sys.stderr)
+    failed = False
     if not bodies:
         print("Official export page did not link a same-host script.", file=sys.stderr)
-        return 1
-    found = paths_present(page, *bodies)
-    missing = [path for path in REQUIRED_PATHS if not found[path]]
+        failed = True
+    missing = [path for path in REQUIRED_PATHS if not paths_present(page, *bodies)[path]]
     if missing:
         print("Official export assets are missing: " + ", ".join(missing), file=sys.stderr)
+        failed = True
+    if email_verification_enabled(page, *bodies):
+        print("Official export page requires email verification.", file=sys.stderr)
+        failed = True
+    if password_login_replaced(page, *bodies):
+        print(
+            "Official export login replaced the password POST with sendVerificationCode.",
+            file=sys.stderr,
+        )
+        failed = True
+    if failed:
         return 1
     print("Official export assets still name the login and archive paths.")
     return 0
