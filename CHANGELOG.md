@@ -16,6 +16,11 @@
   validate the full live email-verification contract (`sendVerificationCode`,
   `verificationCode`, `userLogin`, `getMyData`) as well as password-login
   compatibility.
+- Normalized rounds now number `holeStrokes` by the real hole played. The
+  export lists hole scores in play order, so shotgun and back-nine starts were
+  shifted. The starting hole is inferred from tracked shot hole numbers and
+  their order; rounds without usable shot data keep sequential numbering. See
+  "Hole Order For Shotgun And Back-Nine Starts" in the API reference.
 
 ## 0.5.0
 

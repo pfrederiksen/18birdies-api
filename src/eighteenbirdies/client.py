@@ -1039,6 +1039,79 @@ def _import_change_counts(
     }
 
 
+def _hole_cycle(slot_count: int, shots: list[Shot]) -> list[int] | None:
+    """Return the course holes a round's slots cover, or None when rotation cannot apply.
+
+    Only 9-slot and 18-slot rounds are rotated. An 18-slot round covers holes
+    1-18. A 9-slot round covers holes 10-18 when every tracked shot is on the
+    back nine, otherwise holes 1-9.
+    """
+    if slot_count == 18:
+        return list(range(1, 19))
+    if slot_count == 9:
+        tracked = [s["hole_number"] for s in shots if s["hole_number"] is not None]
+        if tracked and all(hole >= 10 for hole in tracked):
+            return list(range(10, 19))
+        return list(range(1, 10))
+    return None
+
+
+def _played_hole_sequence(shots: list[Shot]) -> list[int]:
+    """Distinct hole numbers in the order they were played, from shot timestamps."""
+    entries = [(index, shot) for index, shot in enumerate(shots) if shot["hole_number"] is not None]
+    if entries and all(shot["timestamp_ms"] is not None for _, shot in entries):
+        entries.sort(key=lambda pair: (pair[1]["timestamp_ms"] or 0, pair[0]))
+    sequence: list[int] = []
+    for _, shot in entries:
+        hole = shot["hole_number"]
+        if hole is not None and (not sequence or sequence[-1] != hole):
+            sequence.append(hole)
+    return sequence
+
+
+def _hole_numbers_in_play_order(slot_count: int, shots: list[Shot]) -> list[int]:
+    """Map each holeStrokes slot to its real hole number.
+
+    The export lists holeStrokes in play order, so slot i is hole i + 1 only
+    when the round started on the first hole. Tracked shots carry real hole
+    numbers in the order they were played; a candidate starting hole fits when
+    those holes advance through the play order without going backwards. When
+    the first hole of the round's cycle fits, or nothing was tracked, slots keep
+    sequential numbering. Otherwise, when exactly one start fits, that start is
+    used. When several starts fit (the starting holes were not tracked), the
+    hole after the last tracked hole is used, which is the starting hole when
+    the finishing hole was tracked.
+    """
+    cycle = _hole_cycle(slot_count, shots)
+    if cycle is None:
+        return list(range(1, slot_count + 1))
+    # Without usable shot evidence, slot i stays hole i + 1; a back-nine-only
+    # round cannot be recognized without its shots.
+    fallback = list(range(1, slot_count + 1))
+    sequence = _played_hole_sequence(shots)
+    if not sequence or any(hole not in cycle for hole in sequence):
+        return fallback
+    size = len(cycle)
+    position = {hole: index for index, hole in enumerate(cycle)}
+    feasible = []
+    for start_index, start in enumerate(cycle):
+        played = [(position[hole] - start_index) % size for hole in sequence]
+        if all(before < after for before, after in zip(played, played[1:], strict=False)):
+            feasible.append(start)
+    if not feasible:
+        return fallback
+    if cycle[0] in feasible:
+        return list(cycle)
+    if len(feasible) == 1:
+        start = feasible[0]
+    else:
+        start = cycle[(position[sequence[-1]] + 1) % size]
+        if start not in feasible:
+            return fallback
+    start_index = position[start]
+    return [cycle[(start_index + index) % size] for index in range(slot_count)]
+
+
 def _normalize_round(
     raw: dict[str, Any],
     courses: dict[str, str | None],
@@ -1066,17 +1139,20 @@ def _normalize_round(
                 "end_point": shot.get("endPoint"),
             }
         )
+    slot_scores = raw.get("holeStrokes", [])
+    hole_numbers = _hole_numbers_in_play_order(len(slot_scores), shots)
     holes: list[Hole] = [
         {
-            "number": index + 1,
+            "number": number,
             "strokes": strokes or None,
             "putts": None,
             "fairway": None,
             "green_in_regulation": None,
-            "shots": [s for s in shots if s["hole_number"] == index + 1],
+            "shots": [s for s in shots if s["hole_number"] == number],
         }
-        for index, strokes in enumerate(raw.get("holeStrokes", []))
+        for number, strokes in zip(hole_numbers, slot_scores, strict=True)
     ]
+    holes.sort(key=lambda hole: hole["number"])
     scored = [hole for hole in holes if hole["strokes"] is not None]
     missing_shots = [hole["number"] for hole in scored if not hole["shots"]]
     reported_strokes = raw.get("strokes")
@@ -1087,7 +1163,8 @@ def _normalize_round(
     issues = []
     if missing_shots:
         issues.append("scored_holes_without_shots")
-    if any(s["hole_number"] is None or s["hole_number"] > len(holes) for s in shots):
+    hole_number_set = {hole["number"] for hole in holes}
+    if any(s["hole_number"] is None or s["hole_number"] not in hole_number_set for s in shots):
         issues.append("shots_without_matching_hole_slot")
     if any(s["distance_yards"] is None for s in shots):
         issues.append("shots_missing_distance")

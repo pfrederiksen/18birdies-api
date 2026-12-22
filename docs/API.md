@@ -83,7 +83,52 @@ counts do not imply completion. There is no default of 18 holes.
 
 Each hole has `number`, `strokes`, `putts`, `fairway`, `green_in_regulation`, and
 `shots`. The supported schema has no per-hole putting/fairway/GIR fields; those
-remain null rather than distributing round totals across holes.
+remain null rather than distributing round totals across holes. `number` is the real
+hole number; see [Hole Order For Shotgun And Back-Nine Starts](#hole-order-for-shotgun-and-back-nine-starts).
+
+## Hole Order For Shotgun And Back-Nine Starts
+
+The export stores each round's `holeStrokes` array in **play order**, not by
+hole number. For a round that starts on hole 1, the first slot is hole 1. For a
+back-nine start, the first slot is hole 10 and the slots continue 10-18, then
+1-9. For a shotgun start, the first slot is the assigned starting hole and the
+slots wrap around after hole 18.
+
+Normalized rounds report each hole under its real hole number. `holes` is
+sorted by `number`, each hole's `shots` are the shots recorded on that hole,
+and `coverage.scored_holes_without_shots` lists real hole numbers. Course
+hole-stroke averages therefore group scores by the hole that was played.
+
+The starting hole is not exported, so it is inferred from the tracked shots,
+which carry real hole numbers in the order they were played:
+
+1. Only rounds with 9 or 18 `holeStrokes` slots are mapped this way. Other
+   slot counts keep slot `i` as hole `i + 1`.
+2. An 18-slot round is matched against holes 1-18. A 9-slot round is matched
+   against holes 10-18 when every tracked shot is on holes 10-18 (a
+   back-nine-only round), otherwise against holes 1-9.
+3. Shots are ordered by timestamp, or kept in export order when any shot lacks
+   a timestamp. Consecutive shots on the same hole count once.
+4. A candidate starting hole fits when the tracked holes advance through the
+   play order that begins there, without going backwards.
+5. If the first hole of the round (hole 1, or hole 10 for a back-nine-only
+   round) fits, slots are numbered from that hole. This keeps rounds that
+   started normally but were tracked late, for example only on holes 15-18.
+6. Otherwise, if exactly one starting hole fits, that start is used.
+7. If several starting holes fit, because the starting holes were not tracked,
+   the hole after the last tracked hole is used. That is the starting hole when
+   the finishing hole was tracked.
+
+The fallback keeps the previous numbering, slot `i` as hole `i + 1`, when
+the round has no tracked shots, no shot carries a hole number, the tracked
+holes fall outside the round's holes, or no starting hole fits the tracked
+order. A shotgun or back-nine start whose tracked shots never cross from hole
+18 to hole 1 cannot be told apart from a normal start tracked late, so it also
+keeps sequential numbering. A back-nine-only round without tracked shots is
+numbered 1-9.
+
+The stored export is unchanged; the mapping is applied when rounds are
+normalized.
 
 ## Shots And Distances
 
