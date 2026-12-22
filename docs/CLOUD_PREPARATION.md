@@ -5,6 +5,7 @@ It reads raw credential values from exactly these environment-variable keys:
 
 - `EIGHTEENBIRDIES_EMAIL_ENV`
 - `EIGHTEENBIRDIES_PASSWORD_ENV`
+- `EIGHTEENBIRDIES_VERIFICATION_CODE_ENV` (optional, for submitting an already-received email verification code without calling `sendVerificationCode`)
 
 Raw values are available to task code. Configure them through your environment's
 secret-input controls, scoped only to the intended environment. Never place

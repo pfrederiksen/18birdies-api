@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Direct retrieval now supports the official export page's email-verification
+  code login (`sendVerificationCode` + `userLogin` with `verificationCode`)
+  alongside password login, selected automatically from the public export page
+  assets. Interactive terminal runs prompt for hidden email and verification
+  code; two-step CLI flags `--request-code` and `--have-code`, programmatic
+  callbacks (`account_provider`, `verification_code_provider`), and
+  `request_verification_code()` are also supported.
+- Unattended `cloud-env` runs remain fail-closed (never sending verification
+  emails automatically) unless `EIGHTEENBIRDIES_VERIFICATION_CODE_ENV` is
+  explicitly supplied with an already-received code.
+- Updated `scripts/check_export_protocol.py` and `protocol_assets.py` to
+  validate the full live email-verification contract (`sendVerificationCode`,
+  `verificationCode`, `userLogin`, `getMyData`) as well as password-login
+  compatibility.
+
 ## 0.5.0
 
 - Direct and `cloud-env` retrieval stop before a password POST when the public

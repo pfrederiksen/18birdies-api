@@ -8,6 +8,7 @@ scripts import, then asks these helpers whether the paths are still named.
 from collections.abc import Callable, Iterable
 from html.parser import HTMLParser
 import re
+from typing import Literal
 from urllib.parse import urljoin, urlsplit
 
 OFFICIAL_ORIGIN = "https://18birdies.com"
@@ -141,6 +142,24 @@ def password_login_replaced(*texts: str) -> bool:
     has_password = _PASSWORD_ASSIGNMENT.search(combined) is not None
     has_code = _VERIFICATION_CODE_ASSIGNMENT.search(combined) is not None
     return has_code and not has_password
+
+
+def verification_code_supported(*texts: str) -> bool:
+    """True when public assets name the email-code send, login, and archive contract."""
+    combined = "\n".join(texts)
+    return (
+        SEND_VERIFICATION_CODE_PATH in combined
+        and LOGIN_PATH in combined
+        and EXPORT_PATH in combined
+        and _VERIFICATION_CODE_ASSIGNMENT.search(combined) is not None
+    )
+
+
+def login_mode(*texts: str) -> Literal["email_verification", "password"]:
+    """Return the login shape currently active on the official export page."""
+    if email_verification_enabled(*texts) or password_login_replaced(*texts):
+        return "email_verification"
+    return "password"
 
 
 def sign_in_filenames(urls: Iterable[str]) -> list[str]:

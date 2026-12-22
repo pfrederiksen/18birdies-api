@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Fail when the public export page no longer matches the password login.
+"""Verify the public export page matches a supported login and archive protocol.
 
 No credentials are sent. Responses are size-capped, and redirects that leave
-https://18birdies.com are refused. Failure text names the missing path, the
-login-shape stop, and the SignIn filename. It does not include response bodies.
+https://18birdies.com are refused. Failure text names any missing path or
+unsupported login contract and the SignIn filename. It does not include response
+bodies.
 """
 
 import sys
@@ -16,11 +17,12 @@ from eighteenbirdies.protocol_assets import (
     OFFICIAL_EXPORT_PAGE,
     PUBLIC_ASSET_MAX_BYTES,
     REQUIRED_PATHS,
+    SEND_VERIFICATION_CODE_PATH,
     collect_same_host_scripts,
-    email_verification_enabled,
-    password_login_replaced,
+    login_mode,
     paths_present,
     sign_in_asset_log,
+    verification_code_supported,
 )
 
 TIMEOUT = 20
@@ -70,18 +72,26 @@ def main() -> int:
     if missing:
         print("Official export assets are missing: " + ", ".join(missing), file=sys.stderr)
         failed = True
-    if email_verification_enabled(page, *bodies):
-        print("Official export page requires email verification.", file=sys.stderr)
-        failed = True
-    if password_login_replaced(page, *bodies):
-        print(
-            "Official export login replaced the password POST with sendVerificationCode.",
-            file=sys.stderr,
-        )
+    mode = login_mode(page, *bodies)
+    if mode == "email_verification" and not verification_code_supported(page, *bodies):
+        combined = "\n".join((page, *bodies))
+        if SEND_VERIFICATION_CODE_PATH not in combined:
+            print(
+                f"Official export assets are missing: {SEND_VERIFICATION_CODE_PATH}",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                "Official export assets do not assign verificationCode for userLogin.",
+                file=sys.stderr,
+            )
         failed = True
     if failed:
         return 1
-    print("Official export assets still name the login and archive paths.")
+    if mode == "email_verification":
+        print("Official export assets match the email-verification login and archive paths.")
+    else:
+        print("Official export assets match the password login and archive paths.")
     return 0
 
 

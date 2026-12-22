@@ -155,7 +155,7 @@ These options come **before** the subcommand:
 
 | Command | Options |
 | --- | --- |
-| `retrieve` | `--output PATH` (required), `--timeout SECONDS` (30–900, default 300), `--method {direct,browser,cloud,cloud-env}` (default `direct`) |
+| `retrieve` | `--output PATH` (required unless `--request-code`), `--timeout SECONDS` (30–900, default 300), `--method {direct,browser,cloud,cloud-env}` (default `direct`), `--request-code`, `--have-code` |
 | `import` | `PATH`, `--acquired-at ISO8601` (timezone required), `--new-store` |
 | `list` | `--limit N` |
 | `round` | `ID` |
@@ -182,7 +182,7 @@ are ignored. The package never writes into the installed package tree.
 | --- | --- |
 | `XDG_DATA_HOME` | Absolute base for the default store directory |
 | `DEBUG`, `PWDEBUG`, `SSLKEYLOGFILE` | If nonempty, `retrieve` refuses to start; the browser child does not inherit them |
-| `EIGHTEENBIRDIES_EMAIL_ENV`, `EIGHTEENBIRDIES_PASSWORD_ENV` | Used only by explicit `retrieve --method cloud-env` (see [Cloud preparation](docs/CLOUD_PREPARATION.md)) |
+| `EIGHTEENBIRDIES_EMAIL_ENV`, `EIGHTEENBIRDIES_PASSWORD_ENV`, `EIGHTEENBIRDIES_VERIFICATION_CODE_ENV` | Used only by explicit `retrieve --method cloud-env` (see [Cloud preparation](docs/CLOUD_PREPARATION.md)) |
 | `HTTPS_PROXY` / `https_proxy` | Required for `cloud-env` (no credential in the proxy URL) |
 | `SSL_CERT_FILE` / `SSL_CERT_DIR` | Standard TLS trust overrides for `cloud-env` and direct HTTPS |
 | `EIGHTEENBIRDIES_BROWSER_TEST` | Set to `1` only to enable the optional live Chromium download test |
@@ -222,11 +222,14 @@ The default retrieval command is **browser-free** and requires no extra packages
 18birdies import /private/18Birdies_archive.json --json
 ```
 
-Run it in your own interactive terminal. It prompts for your email and password
-with both inputs hidden. Credentials and the authentication token remain in
-process memory only. No cookies or credentials are saved, and no automatic
-authentication retry occurs. Python cannot guarantee erasure of process memory;
-files are not encrypted.
+Run it in your own interactive terminal. It checks the public export page first:
+when email-code verification is active, it prompts for your hidden email,
+requests one verification code via `sendVerificationCode`, prompts for the
+hidden code, and downloads the archive. When password login is active, it
+prompts for your hidden email and password. Credentials, codes, and tokens
+remain in process memory only. No cookies or credentials are saved, and no
+automatic authentication retry occurs. Python cannot guarantee erasure of
+process memory; files are not encrypted.
 
 Use an existing private local directory and a new filename. Retrieval validates
 the complete JSON account archive with the existing parser before atomically
@@ -235,21 +238,28 @@ publishing it without replacing any file or symlink. POSIX output uses mode
 links. Retrieved archives include private account categories beyond golf.
 Use `import` explicitly to keep golf data only.
 
-The direct flow sends one `{"account", "password"}` POST, the password login
-the SignIn component still uses by default. Since the 2026-12-17 1:01 AM Pacific
-asset publish, the download page's Verify control calls `sendVerificationCode`
-and sign-in sends `verificationCode`. This package does not call
-`sendVerificationCode` and does not submit a code. Before any password POST,
-direct and `cloud-env` retrieval read the public export page. While that page
-requires email verification, or the password field on `userLogin` has been
-replaced, the command stops with `Security verification required; complete the
-official account flow` and does not contact `userLogin`. Unattended `cloud-env`
-keeps that sentence and prints `email_verification_required` on the next stderr
-line, with no account, code, or response body. When a password POST is still
-the page's login, one login response is the limit. Phone verification, social
-sign-in, MFA, CAPTCHA, redirects, access denial, and bot challenges are not
-automated. Use `--method browser` and complete Verify on the official page
-yourself. No browser launches automatically.
+You can also run the email-verification flow in two steps when you want to
+request a code first and submit it in a separate command:
+
+```sh
+18birdies retrieve --request-code
+18birdies retrieve --have-code --output /private/18Birdies_archive.json
+```
+
+For programmatic callers, `eighteenbirdies.retrieval.retrieve()` accepts
+`account_provider` and `verification_code_provider` callbacks (or an already
+received `verification_code` paired with `account`), and
+`eighteenbirdies.retrieval.request_verification_code()` requests a code
+without downloading an archive. Unattended `cloud-env` runs never call
+`sendVerificationCode`: when only email and password are set and the export
+page requires email verification, `cloud-env` fails closed with
+`Security verification required; complete the official account flow` and
+`email_verification_required` on the next stderr line. Passing an already
+received code in `EIGHTEENBIRDIES_VERIFICATION_CODE_ENV` with
+`EIGHTEENBIRDIES_EMAIL_ENV` submits `verificationCode` directly.
+Phone verification, social sign-in, MFA, CAPTCHA, redirects, access denial,
+and bot challenges are not automated. Use `--method browser` to complete the
+official page yourself. No browser launches automatically.
 
 `--timeout` (30–900 seconds, default 300) sets a shared network deadline after
 hidden credential entry. Individual socket operations have at most 30 seconds;

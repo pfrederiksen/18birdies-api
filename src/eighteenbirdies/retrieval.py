@@ -76,14 +76,19 @@ def save_json(data: bytes, destination: Path) -> dict:
     }
 
 
-def check_destination(destination: Path, timeout: int) -> None:
-    """Reject invalid options before credentials or network access."""
+def check_environment(timeout: int) -> None:
+    """Reject unsafe debug environment or invalid timeout before network access."""
     if any(os.environ.get(name) for name in BLOCKED_ENV):
         raise RetrievalError(
             "Unset DEBUG, PWDEBUG, and SSLKEYLOGFILE before retrieving private account data"
         )
     if not 30 <= timeout <= 900:
         raise RetrievalError("Timeout must be between 30 and 900 seconds")
+
+
+def check_destination(destination: Path, timeout: int) -> None:
+    """Reject invalid options before credentials or network access."""
+    check_environment(timeout)
     if not destination.parent.is_dir():
         raise RetrievalError("Output directory must already exist")
     if os.path.lexists(destination):
@@ -171,8 +176,43 @@ def retrieve_browser(
         ) from None
 
 
-def retrieve(destination: Path, *, timeout: int = 300, method: str = "direct") -> dict:
+def request_verification_code(
+    *,
+    account: str | None = None,
+    timeout: int = 300,
+    account_provider: Any = None,
+) -> dict[str, Any]:
+    """Request an email verification code for direct export retrieval."""
+    from .direct import request_verification_code as _request_code
+
+    return _request_code(
+        account=account,
+        timeout=timeout,
+        account_provider=account_provider,
+    )
+
+
+def retrieve(
+    destination: Path,
+    *,
+    timeout: int = 300,
+    method: str = "direct",
+    account: str | None = None,
+    verification_code: str | None = None,
+    account_provider: Any = None,
+    verification_code_provider: Any = None,
+    have_code: bool = False,
+) -> dict:
     """Direct HTTP is the default; browser use must be explicitly requested."""
+    has_code_options = (
+        any(
+            value is not None
+            for value in (account, verification_code, account_provider, verification_code_provider)
+        )
+        or have_code
+    )
+    if method != "direct" and has_code_options:
+        raise RetrievalError("Verification-code options are only supported with direct retrieval")
     if method == "browser":
         return retrieve_browser(destination, timeout=timeout)
     if method == "cloud":
@@ -187,4 +227,12 @@ def retrieve(destination: Path, *, timeout: int = 300, method: str = "direct") -
         raise RetrievalError("Unknown retrieval method")
     from .direct import retrieve_direct
 
-    return retrieve_direct(destination, timeout=timeout)
+    return retrieve_direct(
+        destination,
+        timeout=timeout,
+        account=account,
+        verification_code=verification_code,
+        account_provider=account_provider,
+        verification_code_provider=verification_code_provider,
+        have_code=have_code,
+    )
