@@ -345,7 +345,7 @@ storage behavior, and validation limits. A small invented walkthrough lives in
 
 | Available when present in an export | Deliberately not inferred |
 | --- | --- |
-| Round totals and per-hole scores | A completed 18-hole round from a partial card |
+| Round totals and per-hole scores, numbered by the real hole played even for shotgun or back-nine starts when shots were tracked ([details](docs/API.md#hole-order-for-shotgun-and-back-nine-starts)) | A completed 18-hole round from a partial card |
 | Recorded shots, clubs, distances, coordinates | All scoring strokes from the shot-entry count |
 | Round putting, fairway and GIR statistics | Per-hole putts, fairways, or GIR |
 | Birdies, pars, bogeys, and miss directions | A count hidden by `noStats` or a zero denominator |
