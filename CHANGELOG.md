@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.0
+
 - Direct retrieval now supports the official export page's email-verification
   code login (`sendVerificationCode` + `userLogin` with `verificationCode`)
   alongside password login, selected automatically from the public export page
