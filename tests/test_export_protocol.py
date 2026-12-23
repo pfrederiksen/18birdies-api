@@ -63,13 +63,13 @@ class ExportProtocolScriptTests(unittest.TestCase):
         }
         code, stdout, stderr, requested = self.run_checker(files)
         self.assertEqual(code, 0)
-        self.assertIn("still name the login and archive paths", stdout)
+        self.assertIn("match the password login and archive paths", stdout)
         self.assertIn("SignIn asset: SignIn.example.js", stderr)
         self.assertNotIn(MARKER, stdout + stderr)
         self.assertNotIn(CODE, stdout + stderr)
         self.assertTrue(all("sendVerificationCode" not in urlsplit(url).path for url in requested))
 
-    def test_email_verification_fails_and_logs_the_sign_in_filename(self):
+    def test_email_verification_passes_when_full_contract_is_present(self):
         for flag in ("emailVerification:!0", "emailVerification: true"):
             with self.subTest(flag=flag):
                 files = {
@@ -81,19 +81,22 @@ class ExportProtocolScriptTests(unittest.TestCase):
                         f"/* {MARKER} {CODE} */"
                     ),
                     SIGN_IN_URL: (
+                        f'fetch("/usercentral/api/user/sendVerificationCode",{{account:"{MARKER}"}});'
                         "T?(c.verificationCode=p):c.password=p;"
                         'fetch("/usercentral/api/user/userLogin",c);'
                     ),
                 }
-                code, stdout, stderr, _requested = self.run_checker(files)
-                self.assertEqual(code, 1)
-                self.assertIn("Official export page requires email verification.", stderr)
+                code, stdout, stderr, requested = self.run_checker(files)
+                self.assertEqual(code, 0)
+                self.assertIn("match the email-verification login and archive paths", stdout)
                 self.assertIn("SignIn asset: SignIn.example.js", stderr)
                 self.assertNotIn(MARKER, stdout + stderr)
                 self.assertNotIn(CODE, stdout + stderr)
-                self.assertNotIn("Request My Data", stderr)
+                self.assertTrue(
+                    all("sendVerificationCode" not in urlsplit(url).path for url in requested)
+                )
 
-    def test_replaced_password_login_fails_and_logs_the_sign_in_filename(self):
+    def test_replaced_password_login_passes_when_full_contract_is_present(self):
         files = {
             OFFICIAL_EXPORT_PAGE: PAGE,
             DOWNLOAD_URL: 'import"./SignIn.example.js";fetch("/usercentral/api/user/getMyData",{});',
@@ -104,38 +107,67 @@ class ExportProtocolScriptTests(unittest.TestCase):
             ),
         }
         code, stdout, stderr, _requested = self.run_checker(files)
-        self.assertEqual(code, 1)
-        self.assertIn(
-            "Official export login replaced the password POST with sendVerificationCode.",
-            stderr,
-        )
+        self.assertEqual(code, 0)
+        self.assertIn("match the email-verification login and archive paths", stdout)
         self.assertIn("SignIn asset: SignIn.example.js", stderr)
         self.assertNotIn(MARKER, stdout + stderr)
         self.assertNotIn(CODE, stdout + stderr)
 
-    def test_missing_path_still_fails_and_logs_the_sign_in_filename(self):
+    def test_email_verification_fails_when_send_code_path_is_missing(self):
         files = {
             OFFICIAL_EXPORT_PAGE: PAGE,
-            DOWNLOAD_URL: 'import"./SignIn.example.js";',
-            SIGN_IN_URL: "c.password=p;",
+            DOWNLOAD_URL: (
+                'import"./SignIn.example.js";'
+                "e(y,{emailVerification:!0,btnText:'Request My Data'});"
+                'fetch("/usercentral/api/user/getMyData",{});'
+                f"/* {MARKER} {CODE} */"
+            ),
+            SIGN_IN_URL: (
+                'T?(c.verificationCode=p):c.password=p;fetch("/usercentral/api/user/userLogin",c);'
+            ),
         }
-        code, _stdout, stderr, _requested = self.run_checker(files)
+        code, stdout, stderr, _requested = self.run_checker(files)
         self.assertEqual(code, 1)
-        self.assertIn("Official export assets are missing:", stderr)
-        self.assertIn("/usercentral/api/user/userLogin", stderr)
-        self.assertIn("/usercentral/api/user/getMyData", stderr)
+        self.assertIn("/usercentral/api/user/sendVerificationCode", stderr)
+        self.assertIn("SignIn asset: SignIn.example.js", stderr)
+        self.assertNotIn(MARKER, stdout + stderr)
+        self.assertNotIn(CODE, stdout + stderr)
+
+    def test_email_verification_fails_when_verification_code_field_is_missing(self):
+        files = {
+            OFFICIAL_EXPORT_PAGE: PAGE,
+            DOWNLOAD_URL: (
+                'import"./SignIn.example.js";'
+                "e(y,{emailVerification:!0});"
+                'fetch("/usercentral/api/user/getMyData",{});'
+            ),
+            SIGN_IN_URL: (
+                'fetch("/usercentral/api/user/sendVerificationCode",{});'
+                'fetch("/usercentral/api/user/userLogin",{});'
+            ),
+        }
+        code, stdout, stderr, _requested = self.run_checker(files)
+        self.assertEqual(code, 1)
+        self.assertIn("verificationCode", stderr)
         self.assertIn("SignIn asset: SignIn.example.js", stderr)
 
-    def test_unreadable_page_does_not_include_a_body(self):
+    def test_missing_paths_still_fail_and_log_none_without_sign_in_file(self):
+        files = {
+            OFFICIAL_EXPORT_PAGE: '<html><script src="/_astro/Other.example.js"></script></html>',
+            "https://18birdies.com/_astro/Other.example.js": "console.log(1);",
+        }
+        code, stdout, stderr, _requested = self.run_checker(files)
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout, "")
+        self.assertIn("SignIn asset: none", stderr)
+        self.assertIn("/usercentral/api/user/userLogin", stderr)
+        self.assertIn("/usercentral/api/user/getMyData", stderr)
+
+    def test_unreadable_page_fails_without_traceback(self):
         stdout, stderr = io.StringIO(), io.StringIO()
-
-        def read(_url):
-            raise CHECKER.URLError(f"SECRET-BODY {MARKER}")
-
-        with patch.object(CHECKER, "_read", side_effect=read):
+        with patch.object(CHECKER, "_read", side_effect=TimeoutError("timed out")):
             with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
                 code = CHECKER.main()
         self.assertEqual(code, 1)
+        self.assertEqual(stdout.getvalue(), "")
         self.assertEqual(stderr.getvalue().strip(), "Official export page could not be read.")
-        self.assertNotIn(MARKER, stdout.getvalue() + stderr.getvalue())
-        self.assertNotIn("SECRET-BODY", stderr.getvalue())

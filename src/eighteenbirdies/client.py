@@ -1965,10 +1965,20 @@ def main(argv: list[str] | None = None) -> int:
         child = sub.add_parser(name)
         child.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
         if name == "retrieve":
-            child.add_argument("--output", type=Path, required=True)
+            child.add_argument("--output", type=Path)
             child.add_argument("--timeout", type=int, default=300)
             child.add_argument(
                 "--method", choices=("direct", "browser", "cloud", "cloud-env"), default="direct"
+            )
+            child.add_argument(
+                "--request-code",
+                action="store_true",
+                help="Request an email verification code for direct retrieval and exit",
+            )
+            child.add_argument(
+                "--have-code",
+                action="store_true",
+                help="Use an already-received email verification code without requesting a new one",
             )
         if name == "import":
             child.add_argument("path", type=Path)
@@ -1997,11 +2007,29 @@ def main(argv: list[str] | None = None) -> int:
         if args.minimum_yards is not None and args.command not in YARDAGE_COMMANDS:
             raise EighteenBirdiesError(_YARDAGE_ERROR)
         if args.command == "retrieve":
-            from .retrieval import retrieve
+            from .retrieval import request_verification_code, retrieve
 
             if args.export:
                 raise EighteenBirdiesError("--export cannot be used with retrieve")
-            result = retrieve(args.output, timeout=args.timeout, method=args.method)
+            if args.request_code and args.have_code:
+                raise EighteenBirdiesError("--request-code cannot be used with --have-code")
+            if args.request_code:
+                if args.method != "direct":
+                    raise EighteenBirdiesError("--request-code requires --method direct")
+                if args.output is not None:
+                    raise EighteenBirdiesError("--output cannot be used with --request-code")
+                result = request_verification_code(timeout=args.timeout)
+            else:
+                if args.output is None:
+                    raise EighteenBirdiesError("--output is required unless --request-code is set")
+                if args.have_code and args.method != "direct":
+                    raise EighteenBirdiesError("--have-code requires --method direct")
+                result = retrieve(
+                    args.output,
+                    timeout=args.timeout,
+                    method=args.method,
+                    have_code=args.have_code,
+                )
         elif args.command == "import":
             if args.export:
                 raise EighteenBirdiesError("--export cannot be used with import")
@@ -2060,7 +2088,7 @@ def main(argv: list[str] | None = None) -> int:
             result = redact_identity(result)
         if args.redact_coordinates:
             result = redact_coordinates(result)
-        if args.command == "retrieve":
+        if args.command == "retrieve" and not args.request_code:
             from .retrieval import ARCHIVE_NOTICE
 
             print(ARCHIVE_NOTICE, file=sys.stderr)

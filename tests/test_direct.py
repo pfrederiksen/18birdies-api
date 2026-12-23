@@ -617,3 +617,235 @@ class PublicAssetGateTests(unittest.TestCase):
                         d.retrieve_direct(self.output)
         constructor.assert_not_called()
         prompt.assert_not_called()
+
+
+class EmailVerificationDirectTests(unittest.TestCase):
+    FULL_EMAIL_ASSETS = (
+        '<html><script src="/_astro/DownloadAccountData.example.js"></script></html>',
+        [
+            "https://18birdies.com/_astro/DownloadAccountData.example.js",
+            "https://18birdies.com/_astro/SignIn.example.js",
+        ],
+        [
+            'import"./SignIn.example.js";e(y,{emailVerification:!0,btnText:"Request My Data"});'
+            'fetch("/usercentral/api/user/getMyData",{});',
+            'fetch("/usercentral/api/user/sendVerificationCode",{account:"a"});'
+            "T?(c.verificationCode=p):c.password=p;"
+            'fetch("/usercentral/api/user/userLogin",c);',
+        ],
+    )
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.output = Path(self.directory.name) / "new.json"
+
+    def test_interactive_email_verification_flow_succeeds(self):
+        calls = []
+
+        def fake_post(path, payload, token, deadline, limit):
+            calls.append((path, payload, token))
+            if path == d.SEND_VERIFICATION_CODE_PATH:
+                return json.dumps({"result": "SUCCESS"}).encode()
+            if path == d.LOGIN_PATH:
+                return json.dumps({"token": TOKEN}).encode()
+            if path == d.EXPORT_PATH:
+                return SAMPLE.read_bytes()
+            raise AssertionError(path)
+
+        stderr = io.StringIO()
+        with patch.object(d, "_read_public_assets", return_value=self.FULL_EMAIL_ASSETS):
+            with patch.object(d, "_prompt_account", return_value=ACCOUNT):
+                with patch.object(d, "_prompt_verification_code", return_value="123456"):
+                    with contextlib.redirect_stderr(stderr):
+                        result = d.retrieve_direct(self.output, _post_request=fake_post)
+        self.assertEqual(result["source"], "18birdies")
+        self.assertFalse(result["golf_only"])
+        self.assertTrue(self.output.exists())
+        self.assertEqual(
+            calls,
+            [
+                (d.SEND_VERIFICATION_CODE_PATH, {"account": ACCOUNT}, None),
+                (d.LOGIN_PATH, {"account": ACCOUNT, "verificationCode": "123456"}, None),
+                (d.EXPORT_PATH, {}, TOKEN),
+            ],
+        )
+        self.assertIn("Verification code requested; check your email.", stderr.getvalue())
+        self.assertNotIn(ACCOUNT, stderr.getvalue())
+        self.assertNotIn("123456", stderr.getvalue())
+
+    def test_programmatic_callbacks_flow_succeeds(self):
+        calls = []
+
+        def fake_post(path, payload, token, deadline, limit):
+            calls.append((path, payload, token))
+            if path == d.SEND_VERIFICATION_CODE_PATH:
+                return json.dumps({"result": "SUCCESS"}).encode()
+            if path == d.LOGIN_PATH:
+                return json.dumps({"token": TOKEN}).encode()
+            return SAMPLE.read_bytes()
+
+        with patch.object(d, "_read_public_assets", return_value=self.FULL_EMAIL_ASSETS):
+            result = d.retrieve_direct(
+                self.output,
+                account_provider=lambda: f"  {ACCOUNT}  ",
+                verification_code_provider=lambda: "  654321  ",
+                _post_request=fake_post,
+            )
+        self.assertEqual(result["source"], "18birdies")
+        self.assertEqual(calls[0], (d.SEND_VERIFICATION_CODE_PATH, {"account": ACCOUNT}, None))
+        self.assertEqual(
+            calls[1], (d.LOGIN_PATH, {"account": ACCOUNT, "verificationCode": "654321"}, None)
+        )
+
+    def test_two_step_request_and_complete_skips_second_send(self):
+        sent = []
+
+        def fake_post(path, payload, token, deadline, limit):
+            sent.append((path, payload, token))
+            if path == d.SEND_VERIFICATION_CODE_PATH:
+                return json.dumps({"result": "SUCCESS"}).encode()
+            if path == d.LOGIN_PATH:
+                return json.dumps({"token": TOKEN}).encode()
+            return SAMPLE.read_bytes()
+
+        with patch.object(d, "_read_public_assets", return_value=self.FULL_EMAIL_ASSETS):
+            step1 = d.request_verification_code(account=ACCOUNT, _post_request=fake_post)
+            step2 = d.retrieve_direct(
+                self.output,
+                account=ACCOUNT,
+                verification_code="998877",
+                _post_request=fake_post,
+                _unattended=True,
+            )
+        self.assertEqual(
+            step1,
+            {
+                "source": "18birdies",
+                "status": "verification_code_sent",
+                "method": "email_verification",
+            },
+        )
+        self.assertEqual(step2["source"], "18birdies")
+        self.assertEqual(
+            [c[0] for c in sent],
+            [d.SEND_VERIFICATION_CODE_PATH, d.LOGIN_PATH, d.EXPORT_PATH],
+        )
+
+    def test_unattended_without_code_stops_before_sending_email(self):
+        with patch.object(d, "_read_public_assets", return_value=self.FULL_EMAIL_ASSETS):
+            with patch.object(d, "_post") as post:
+                with self.assertRaises(RetrievalError) as caught:
+                    d.retrieve_direct(self.output, account=ACCOUNT, _unattended=True)
+        self.assertEqual(str(caught.exception), OFFICIAL_FLOW_ERROR)
+        self.assertEqual(caught.exception.reason, EMAIL_VERIFICATION_REASON)
+        post.assert_not_called()
+
+    def test_send_verification_code_error_results_do_not_retry_or_leak(self):
+        cases = [
+            ({"result": "REQUEST_TOO_OFTEN"}, "rate limited"),
+            ({"result": "TOO_MANY_ATTEMPTS"}, "Too many verification attempts"),
+            ({"result": "UNKNOWN_ERROR", "detail": ACCOUNT}, "request was rejected"),
+        ]
+        for body, expected in cases:
+            with self.subTest(body=body):
+                calls = []
+
+                def fake_post(path, payload, token, deadline, limit, body=body, calls=calls):
+                    calls.append(path)
+                    return json.dumps(body).encode()
+
+                with patch.object(d, "_read_public_assets", return_value=self.FULL_EMAIL_ASSETS):
+                    with self.assertRaisesRegex(RetrievalError, expected) as caught:
+                        d.request_verification_code(account=ACCOUNT, _post_request=fake_post)
+                self.assertEqual(calls, [d.SEND_VERIFICATION_CODE_PATH])
+                self.assertNotIn(ACCOUNT, str(caught.exception))
+
+    def test_verification_login_error_results_do_not_retry_or_leak(self):
+        cases = [
+            ({"result": "VERIFICATION_CODE_NOT_MATCH"}, "Verification code rejected"),
+            ({"result": "INVALID_ACCOUNT_OR_PASSWORD"}, "Account or verification code rejected"),
+            ({"result": "REQUEST_TOO_OFTEN"}, "Authentication rate limited"),
+            ({"result": "TOO_MANY_ATTEMPTS"}, "Too many authentication attempts"),
+            ({"captchaRequired": True}, OFFICIAL_FLOW_ERROR),
+            ({"result": "OK"}, "No usable token"),
+        ]
+        for body, expected in cases:
+            with self.subTest(body=body):
+                calls = []
+
+                def fake_post(path, payload, token, deadline, limit, body=body, calls=calls):
+                    calls.append(path)
+                    return json.dumps(body).encode()
+
+                with patch.object(d, "_read_public_assets", return_value=self.FULL_EMAIL_ASSETS):
+                    with self.assertRaisesRegex(RetrievalError, expected) as caught:
+                        d.retrieve_direct(
+                            self.output,
+                            account=ACCOUNT,
+                            verification_code="111222",
+                            _post_request=fake_post,
+                        )
+                self.assertEqual(calls, [d.LOGIN_PATH])
+                self.assertNotIn("111222", str(caught.exception))
+                self.assertNotIn(ACCOUNT, str(caught.exception))
+
+    def test_validate_account_and_verification_code_reject_bad_inputs(self):
+        for bad in (None, "", "no-at-sign", "a b@example.invalid", "a" * 321):
+            with self.subTest(account=bad):
+                with self.assertRaises(RetrievalError):
+                    d.validate_account(bad)
+        for bad in (None, "", "   ", "12 34", "12\n34", "0" * 65):
+            with self.subTest(code=bad):
+                with self.assertRaises(RetrievalError):
+                    d.validate_verification_code(bad)
+
+    def test_cli_request_code_and_have_code_and_option_validation(self):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch.object(
+            d,
+            "request_verification_code",
+            return_value={
+                "source": "18birdies",
+                "status": "verification_code_sent",
+                "method": "email_verification",
+            },
+        ) as req:
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = client.main(["retrieve", "--request-code"])
+        self.assertEqual(code, 0)
+        req.assert_called_once()
+        self.assertEqual(stderr.getvalue(), "")
+        self.assertEqual(json.loads(stdout.getvalue())["status"], "verification_code_sent")
+
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch.object(
+            d,
+            "retrieve_direct",
+            return_value={
+                "source": "18birdies",
+                "bytes": 10,
+                "sha256": "a" * 64,
+                "golf_only": False,
+            },
+        ) as ret:
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = client.main(["retrieve", "--have-code", "--output", str(self.output)])
+        self.assertEqual(code, 0)
+        self.assertTrue(ret.call_args.kwargs["have_code"])
+        self.assertIn("Saved the full account archive", stderr.getvalue())
+
+        bad_invocations = [
+            ["retrieve"],
+            ["retrieve", "--request-code", "--output", str(self.output)],
+            ["retrieve", "--request-code", "--have-code"],
+            ["retrieve", "--request-code", "--method", "browser"],
+            ["retrieve", "--have-code", "--method", "browser", "--output", str(self.output)],
+        ]
+        for argv in bad_invocations:
+            with self.subTest(argv=argv):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    rc = client.main(argv)
+                self.assertEqual(rc, 2)
+                self.assertEqual(out.getvalue(), "")

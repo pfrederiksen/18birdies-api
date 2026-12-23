@@ -164,3 +164,33 @@ class ProtocolAssetTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_verification_code_supported_and_login_mode(self):
+        from eighteenbirdies.protocol_assets import login_mode, verification_code_supported
+
+        full_email = (
+            "e(y,{emailVerification:!0});"
+            'fetch("/usercentral/api/user/sendVerificationCode",{});'
+            "c.verificationCode=p;"
+            'fetch("/usercentral/api/user/userLogin",c);'
+            'fetch("/usercentral/api/user/getMyData",{});'
+        )
+        self.assertTrue(verification_code_supported(full_email))
+        self.assertEqual(login_mode(full_email), "email_verification")
+
+        password_only = (
+            "c.password=p;"
+            'fetch("/usercentral/api/user/userLogin",c);'
+            'fetch("/usercentral/api/user/getMyData",{});'
+        )
+        self.assertFalse(verification_code_supported(password_only))
+        self.assertEqual(login_mode(password_only), "password")
+
+        missing_send = (
+            "e(y,{emailVerification:!0});"
+            "c.verificationCode=p;"
+            'fetch("/usercentral/api/user/userLogin",c);'
+            'fetch("/usercentral/api/user/getMyData",{});'
+        )
+        self.assertFalse(verification_code_supported(missing_send))
+        self.assertEqual(login_mode(missing_send), "email_verification")

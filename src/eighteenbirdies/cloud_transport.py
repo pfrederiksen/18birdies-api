@@ -20,6 +20,7 @@ EMAIL_KEY = "EIGHTEENBIRDIES_EMAIL_NETWORK_SECRET"
 PASSWORD_KEY = "EIGHTEENBIRDIES_PASSWORD_NETWORK_SECRET"  # noqa: S105
 ENV_EMAIL_KEY = "EIGHTEENBIRDIES_EMAIL_ENV"
 ENV_PASSWORD_KEY = "EIGHTEENBIRDIES_PASSWORD_ENV"  # noqa: S105
+ENV_VERIFICATION_CODE_KEY = "EIGHTEENBIRDIES_VERIFICATION_CODE_ENV"  # noqa: S105
 
 
 def _proxy_factory(
@@ -135,18 +136,40 @@ def retrieve_environment(
 ) -> dict[str, Any]:
     """Explicit raw-value mode; never selected as a fallback from another mode.
 
-    Only the two fixed input keys are consumed, then removed from this process's
-    environment. No subprocess is started. Python and the OS cannot guarantee
-    erasure of process memory or removal from a parent process's environment.
+    Consumes fixed input keys, then removes them from this process's
+    environment. When EIGHTEENBIRDIES_VERIFICATION_CODE_ENV is supplied, submits
+    that code directly without requesting a new verification email. When only
+    email and password are supplied and the export page requires email
+    verification, stops closed before any POST. No subprocess is started.
     """
     environment: Any = os.environ if _environment is None else _environment
-    account = password = ""
+    account = password = verification_code = ""
     try:
         check_destination(destination, timeout)
-        account = environment.pop(ENV_EMAIL_KEY, None)
-        password = environment.pop(ENV_PASSWORD_KEY, None)
+        raw_account = environment.pop(ENV_EMAIL_KEY, None)
+        raw_password = environment.pop(ENV_PASSWORD_KEY, None)
+        raw_code = environment.pop(ENV_VERIFICATION_CODE_KEY, None)
+        if raw_code is not None:
+            try:
+                account = direct.validate_account(raw_account)
+                verification_code = direct.validate_verification_code(raw_code)
+            except RetrievalError:
+                raise RetrievalError(
+                    "Required cloud environment credential keys are missing or invalid"
+                ) from None
+            proxy_url = environment.get("HTTPS_PROXY") or environment.get("https_proxy")
+            factory = _proxy_factory(proxy_url, connection_factory=_connection_factory)
+            return direct.retrieve_direct(
+                destination,
+                timeout=timeout,
+                account=account,
+                verification_code=verification_code,
+                _post_request=partial(direct._post, _connection_factory=factory),
+                _connection_factory=factory,
+                _unattended=True,
+            )
         try:
-            account, password = direct.validate_login(account, password)
+            account, password = direct.validate_login(raw_account, raw_password)
         except RetrievalError:
             raise RetrievalError(
                 "Required cloud environment credential keys are missing or invalid"
@@ -170,4 +193,5 @@ def retrieve_environment(
     finally:
         environment.pop(ENV_EMAIL_KEY, None)
         environment.pop(ENV_PASSWORD_KEY, None)
-        account = password = ""
+        environment.pop(ENV_VERIFICATION_CODE_KEY, None)
+        account = password = verification_code = ""

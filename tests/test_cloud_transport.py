@@ -481,3 +481,53 @@ class EnvironmentCredentialTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_cloud_env_with_verification_code_submits_code_without_sending_email(self):
+        full_email_assets = (
+            '<html><script src="/_astro/DownloadAccountData.example.js"></script></html>',
+            [
+                "https://18birdies.com/_astro/DownloadAccountData.example.js",
+                "https://18birdies.com/_astro/SignIn.example.js",
+            ],
+            [
+                'import"./SignIn.example.js";e(y,{emailVerification:!0});'
+                'fetch("/usercentral/api/user/getMyData",{});',
+                'fetch("/usercentral/api/user/sendVerificationCode",{});'
+                "c.verificationCode=p;"
+                'fetch("/usercentral/api/user/userLogin",c);',
+            ],
+        )
+        env = {
+            cloud.ENV_EMAIL_KEY: "invented@example.invalid",
+            cloud.ENV_VERIFICATION_CODE_KEY: "654321",
+            "HTTPS_PROXY": "http://proxy.example:8080",
+        }
+        self.connections.clear()
+        with patch.object(cloud.direct, "_read_public_assets", return_value=full_email_assets):
+            result = cloud.retrieve_environment(
+                self.output, _environment=env, _connection_factory=self.factory
+            )
+        self.assertEqual(result["source"], "18birdies")
+        self.assertNotIn(cloud.ENV_EMAIL_KEY, env)
+        self.assertNotIn(cloud.ENV_VERIFICATION_CODE_KEY, env)
+        self.assertEqual(len(self.connections), 2)
+        login_call = self.connections[0].request.call_args
+        self.assertEqual(login_call.args[1], cloud.direct.LOGIN_PATH)
+        body = json.loads(login_call.kwargs["body"].decode("utf-8"))
+        self.assertEqual(
+            body, {"account": "invented@example.invalid", "verificationCode": "654321"}
+        )
+
+    def test_cloud_env_with_invalid_verification_code_fails_without_leaking(self):
+        env = {
+            cloud.ENV_EMAIL_KEY: "invented@example.invalid",
+            cloud.ENV_VERIFICATION_CODE_KEY: "bad code with spaces",
+            "HTTPS_PROXY": "http://proxy.example:8080",
+        }
+        with self.assertRaises(RetrievalError) as caught:
+            cloud.retrieve_environment(
+                self.output, _environment=env, _connection_factory=self.factory
+            )
+        self.assertNotIn("bad code with spaces", str(caught.exception))
+        self.assertNotIn(cloud.ENV_EMAIL_KEY, env)
+        self.assertNotIn(cloud.ENV_VERIFICATION_CODE_KEY, env)

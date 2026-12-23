@@ -325,3 +325,28 @@ symlink, and it does not modify the original store. Edits/deleted shot entries i
 store survives validation/write/replacement errors. An existing corrupt store
 is not silently overwritten. Use a separate store for intentional reduced
 archives; no deletion override is currently provided.
+## Programmatic Retrieval
+
+```python
+from pathlib import Path
+from eighteenbirdies.retrieval import request_verification_code, retrieve
+
+# One-step callback flow (requests code, invokes callback, downloads archive)
+result = retrieve(
+    Path("/private/18Birdies_archive.json"),
+    account_provider=lambda: "user@example.invalid",
+    verification_code_provider=get_code_from_user,
+)
+
+# Two-step flow (request code first, submit later without sending a second email)
+request_verification_code(account="user@example.invalid")
+result = retrieve(
+    Path("/private/18Birdies_archive.json"),
+    account="user@example.invalid",
+    verification_code="123456",
+)
+```
+
+Both helpers inspect the public export page first and never retry failed
+authentication requests. Credentials, codes, and tokens are never included in
+returned dictionaries or error messages.

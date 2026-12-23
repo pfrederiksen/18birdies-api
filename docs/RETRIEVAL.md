@@ -8,32 +8,45 @@ that page establish the protocol, rather than guessed endpoints.
 
 Two login shapes appear in those assets:
 
-- **Password login** is still the SignIn component's default. It posts
-  `{"account", "password"}` to `/usercentral/api/user/userLogin`. A successful
-  JSON response has a `token`. `INVALID_ACCOUNT_OR_PASSWORD` is an observed
-  rejection result. This package sends only that object. It does not call
-  `/usercentral/api/user/sendVerificationCode` and it does not submit a
-  `verificationCode`. Phone verification was already a separate flow.
 - **Email verification** is what the download page has used since the 2026-12-17
   1:01 AM Pacific publish. The page mounts SignIn with email verification on
-  (the published bundle writes that as `emailVerification:!0`). The Verify
-  control posts the account to `sendVerificationCode`, and the sign-in control
-  then posts `verificationCode` to `userLogin`. This CLI leaves both code flows
-  on the official page.
+  (the published bundle writes that as `emailVerification:!0`). Step 1 posts
+  `{"account": "<email>"}` to `/usercentral/api/user/sendVerificationCode` and
+  expects `{"result": "SUCCESS"}`. Step 2 posts
+  `{"account": "<email>", "verificationCode": "<code>"}` to
+  `/usercentral/api/user/userLogin` and expects a JSON object containing
+  `token`. Observed error results include `VERIFICATION_CODE_NOT_MATCH`,
+  `INVALID_ACCOUNT_OR_PASSWORD`, `REQUEST_TOO_OFTEN`, and `TOO_MANY_ATTEMPTS`.
+- **Password login** is still the SignIn component's default when
+  `emailVerification` is off. It posts `{"account", "password"}` to
+  `/usercentral/api/user/userLogin` and expects a JSON object containing
+  `token`. `INVALID_ACCOUNT_OR_PASSWORD` is an observed rejection result.
+  Phone verification remains a separate flow.
 
-Fail closed before a password POST. Direct retrieval and
-`retrieve --method cloud-env` read the public page and the same-host scripts it
-references. While that page enables email verification, or while
-`sendVerificationCode` has replaced the password field on `userLogin`, they
-stop with `Security verification required; complete the official account flow`
-and do not post a password, a code, or an export request. An unattended
-`cloud-env` stop keeps that sentence and prints `email_verification_required`
-on the next stderr line. That token is not an account, a code, or a response
-body. When the public page again shows the password login, one password POST
-still runs, and one login response is still the limit: a challenge, a denial,
-or an unusable token stops the flow before any export request.
-`--method browser` opens the official page so a person can complete Verify and
-select Request My Data. `--method cloud` stays blocked and sends no request.
+Direct retrieval reads the public export page and its same-host scripts first
+before prompting or posting credentials:
+
+- **Interactive terminal (`18birdies retrieve --output ...`)**: selects the
+  active login shape automatically. In email-verification mode it prompts for
+  hidden email input, sends one `sendVerificationCode` POST, notifies stderr
+  without echoing the email, prompts for the hidden verification code, posts
+  `userLogin` with `verificationCode`, and downloads the archive. Use
+  `--request-code` and `--have-code` to run those two steps in separate
+  commands.
+- **Programmatic callers**: `retrieve()` / `retrieve_direct()` accept
+  `account_provider` and `verification_code_provider` callbacks, or an already
+  received `verification_code` with `account` (skipping `sendVerificationCode`).
+  `request_verification_code()` requests a code without downloading an archive.
+- **Unattended fail-closed guard**: `retrieve --method cloud-env` never calls
+  `sendVerificationCode`. When only email and password are set and the public
+  page requires email verification, `cloud-env` stops before any POST with
+  `Security verification required; complete the official account flow` and
+  `email_verification_required` on the next stderr line. Supplying an already
+  received code in `EIGHTEENBIRDIES_VERIFICATION_CODE_ENV` with
+  `EIGHTEENBIRDIES_EMAIL_ENV` submits `verificationCode` directly.
+- **Browser fallback & blocked cloud mode**: `--method browser` opens the
+  official page so a person can complete Verify and select Request My Data.
+  `--method cloud` stays blocked and sends no request.
 
 - [HTTP helper](https://18birdies.com/_astro/birdiesFetch.18a6879b.js): uses HTTPS
   on `18birdies.com`, POST, JSON content type, and the `Token` request header
@@ -47,8 +60,8 @@ select Request My Data. `--method cloud` stays blocked and sends no request.
 This is the official website's actual protocol, **not a published supported SDK
 or API contract**. Assets, schema, authentication requirements, and availability
 can change. Nothing here guarantees direct HTTP will be accepted for an account.
-Only the password login above is implemented for direct retrieval, and only
-after the public page still shows that shape. The page check is a
+Both the email-verification code login and password login above are
+implemented for direct retrieval, selected from the public page assets. The page check is a
 credential-free GET. The default terminal mode sends no password until hidden
 input succeeds in an interactive terminal. Explicit cloud-env input is documented in
 [Cloud preparation](CLOUD_PREPARATION.md).
