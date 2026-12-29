@@ -171,3 +171,34 @@ class ExportProtocolScriptTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(stdout.getvalue(), "")
         self.assertEqual(stderr.getvalue().strip(), "Official export page could not be read.")
+
+    def test_public_fetch_sends_explicit_user_agent(self):
+        captured = {}
+
+        class _Response:
+            def __init__(self):
+                self._data = b"<html></html>"
+
+            def geturl(self):
+                return OFFICIAL_EXPORT_PAGE
+
+            def read(self, _limit):
+                return self._data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        class _Opener:
+            def open(self, request, timeout):
+                captured["request"] = request
+                return _Response()
+
+        with patch.object(CHECKER, "build_opener", return_value=_Opener()):
+            body = CHECKER._read(OFFICIAL_EXPORT_PAGE)
+        self.assertEqual(body, "<html></html>")
+        agent = captured["request"].get_header("User-agent")
+        self.assertTrue(agent)
+        self.assertNotIn("Python-urllib", agent)
