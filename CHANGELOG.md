@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- The weekly export-protocol check now sends an explicit User-Agent when
+  reading the public export page and its scripts. The official host answers the
+  default urllib User-Agent with HTTP 403, which made the scheduled check fail
+  with "Official export page could not be read."
+
 ## 0.6.0
 
 - Direct retrieval now supports the official export page's email-verification

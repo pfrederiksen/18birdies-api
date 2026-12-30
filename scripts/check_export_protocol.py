@@ -45,7 +45,14 @@ class _OfficialRedirect(HTTPRedirectHandler):
 
 
 def _read(url: str) -> str:
-    request = Request(url, headers={"Accept": "text/html,application/javascript,*/*"})  # noqa: S310
+    request = Request(  # noqa: S310
+        url,
+        headers={
+            "Accept": "text/html,application/javascript,*/*",
+            # The official host answers the default urllib User-Agent with 403.
+            "User-Agent": "18birdies-api export protocol check",
+        },
+    )
     with build_opener(_OfficialRedirect).open(request, timeout=TIMEOUT) as response:  # noqa: S310
         final = urlsplit(response.geturl())
         if final.scheme != "https" or final.hostname != "18birdies.com":
