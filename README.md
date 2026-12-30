@@ -45,7 +45,7 @@ python -m playwright install chromium
 ```
 
 After install, the `18birdies` console script is available. `python -m eighteenbirdies`
-runs the same CLI. Windows, macOS, and Linux are covered by a Python
+runs the same CLI. Windows and Linux are covered by a Python
 3.11/3.12/3.13/3.14 CI matrix.
 
 There is no Homebrew formula, Go module, release-binary workflow, or Xcode
