@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Club labels now format equivalent whole-number lofts identically, whether
+  the export encodes them as integers (`60`) or floats (`60.0`). Both produce
+  `60deg`; fractional lofts such as `52.5deg` are unchanged. Numeric
+  `loft_angle` values are preserved.
+
 - The weekly export-protocol check now sends an explicit User-Agent when
   reading the public export page and its scripts. The official host answers the
   default urllib User-Agent with HTTP 403, which made the scheduled check fail

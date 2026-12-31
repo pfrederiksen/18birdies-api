@@ -1356,6 +1356,60 @@ class ClientTests(unittest.TestCase):
         self.assertIsNone(clubs["WEDGE"]["loft_angle"])
         self.assertEqual(clubs["WEDGE"]["club"], "WEDGE PW")
 
+    def test_club_labels_normalize_equivalent_numeric_lofts(self):
+        cases = [
+            (0, "WEDGE G 0deg"),
+            (60, "WEDGE G 60deg"),
+            (0.0, "WEDGE G 0deg"),
+            (60.0, "WEDGE G 60deg"),
+            (52.5, "WEDGE G 52.5deg"),
+            (10.5, "WEDGE G 10.5deg"),
+            (None, "WEDGE G"),
+        ]
+        for loft, expected in cases:
+            with self.subTest(loft=loft, kind=type(loft).__name__):
+                for round_ in self.data["myData"]["activityData"]["rounds"]:
+                    round_["shotEntries"] = []
+                shots = self.data["myData"]["activityData"]["rounds"][0]["shotEntries"]
+                shots.append(
+                    {
+                        "holeNumber": 1,
+                        "distanceInYards": 90,
+                        "stickTypeAndNumber": {
+                            "type": "WEDGE",
+                            "number": "G",
+                            "loftAngle": loft,
+                        },
+                    }
+                )
+                clubs = self.client().club_distances()
+                self.assertEqual(len(clubs), 1)
+                self.assertEqual(clubs[0]["club"], expected)
+                self.assertEqual(clubs[0]["loft_angle"], loft)
+                self.assertIs(type(clubs[0]["loft_angle"]), type(loft))
+
+    def test_mixed_integer_and_float_lofts_share_one_club(self):
+        rounds = self.data["myData"]["activityData"]["rounds"]
+        for integer, floating in ((0, 0.0), (60, 60.0)):
+            for values in ((integer, floating), (floating, integer)):
+                with self.subTest(values=values):
+                    for round_, loft in zip(rounds, values, strict=True):
+                        round_["shotEntries"] = [
+                            {
+                                "holeNumber": 1,
+                                "distanceInYards": 90,
+                                "stickTypeAndNumber": {
+                                    "type": "WEDGE",
+                                    "number": "L",
+                                    "loftAngle": loft,
+                                },
+                            }
+                        ]
+                    clubs = self.client().club_distances()
+                    self.assertEqual(len(clubs), 1)
+                    self.assertEqual(clubs[0]["club"], "WEDGE L " + str(integer) + "deg")
+                    self.assertEqual(clubs[0]["total_shots"], 2)
+
     def test_filter_and_yardage_errors_follow_the_command_tuples(self):
         self.assertIn("strokes-gained", api.FILTER_COMMANDS)
         self.assertEqual(

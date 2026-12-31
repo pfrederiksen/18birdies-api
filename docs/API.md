@@ -139,7 +139,13 @@ ordinal shot IDs identify entries within an unchanged export, not stable events
 across reordered exports. Reconcile corrections by round and provenance.
 
 Club aggregates group recorded shots by club type, number, and loft. A loft of
-0 remains in the `club` label as `0deg`. They
+0 remains in the `club` label as `0deg`. Whole-number lofts omit any fractional
+part in the label, so both `60` and `60.0` become `60deg`, and both `0` and
+`0.0` become `0deg`. Fractional lofts are preserved, for example `52.5deg`.
+If the loft is missing or null, the label omits the loft entirely. This keeps
+club labels stable when exports change between integer and floating-point
+representations of the same loft. The numeric `loft_angle` fields preserve the
+recorded values; an aggregate uses the value from its first recorded shot. They
 provide `club`, `type`, `number`, `loft_angle`, `total_shots`, `distance_samples`,
 `average_distance`, `median_distance`, `percentile_25`, `percentile_75`,
 `minimum_yards`, `smart_distance`, `distance_unit`, `method`, `full_swing_only`,

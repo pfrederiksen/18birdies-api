@@ -367,6 +367,13 @@ def _number(value: Any) -> int | float | None:
         return None
 
 
+def _format_loft(loft: int | float) -> str:
+    """Format a numeric loft without a redundant fractional part."""
+    if isinstance(loft, float) and loft.is_integer():
+        return str(int(loft))
+    return str(loft)
+
+
 def _handicap_number(value: Any) -> float | None:
     """Finite float for an int, a float, or a plain decimal string. This is not GHIN."""
     if isinstance(value, bool):
@@ -1724,6 +1731,14 @@ class EighteenBirdiesClient:
         *,
         minimum_yards: int | float | None = None,
     ) -> list[dict[str, Any]]:
+        """Aggregate shots by club type, number, and loft.
+
+        Whole-number lofts produce the same club label whether the export
+        encodes them as integers or floats (for example, 60 and 60.0 both
+        become 60deg). Fractional lofts keep their fractional part, and a
+        missing loft is omitted from the label. Numeric loft_angle values
+        are preserved as recorded.
+        """
         selected = self._rounds if rounds is None else rounds
         floor = _minimum_yards(minimum_yards)
         groups: dict[tuple[str | None, str | None, int | float | None], list[Shot]] = {}
@@ -1750,7 +1765,11 @@ class EighteenBirdiesClient:
                 {
                     "club": " ".join(
                         str(part)
-                        for part in (kind, number, None if loft is None else f"{loft}deg")
+                        for part in (
+                            kind,
+                            number,
+                            None if loft is None else f"{_format_loft(loft)}deg",
+                        )
                         if part
                     ),
                     "type": kind,
