@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.1
+
 - Club labels now format equivalent whole-number lofts identically, whether
   the export encodes them as integers (`60`) or floats (`60.0`). Both produce
   `60deg`; fractional lofts such as `52.5deg` are unchanged. Numeric
